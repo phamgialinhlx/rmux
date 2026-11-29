@@ -597,7 +597,16 @@ impl SetenvTarget {
         match self {
             SetenvTarget::Shared => set_env(pairs).await,
             SetenvTarget::Kind(kind) => set_kind_env(&kind, pairs).await,
-            SetenvTarget::Named { kind, set, label } => set_named_env(&kind, &set, label, pairs).await,
+            SetenvTarget::Named { kind, set, label } => {
+                set_named_env(&kind, &set, label.clone(), pairs).await?;
+                // Remember the name the operator knows it by, so a role can
+                // say `profile: Gemini UI` (`roles::resolve_profile`). Names
+                // only; best-effort — the set itself is already delivered.
+                if let (Some(label), Some(home)) = (label, dirs::home_dir()) {
+                    let _ = crate::roles::record_profile_name(&home, &kind, &set, &label);
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -790,6 +799,17 @@ pub async fn kill(session: &str) -> anyhow::Result<()> {
 ///
 /// A daemon is started if none is running, because the *first* thing Redstone
 /// ever asks a freshly enrolled host to do will find nothing there.
+/// Start this build's daemon if it is not running. For work that lives in the
+/// daemon (auto-hibernation) and must happen with no session being opened.
+pub async fn ensure_daemon() -> anyhow::Result<()> {
+    let endpoint = daemon::endpoint()?;
+    if ipc::connect(&endpoint).await.is_err() {
+        spawn_daemon()?;
+        wait_for_daemon(&endpoint).await?;
+    }
+    Ok(())
+}
+
 pub async fn spawn_detached(
     session: &str,
     cwd: &str,

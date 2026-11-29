@@ -43,8 +43,8 @@ use crate::secrets::{LEGACY_CLAUDE_SERVICE, NO_STORE, read_migrating};
 
 /// Keychain slot. Separate from the account token — different lifetime, and
 /// deleting every profile must not sign the operator out of Claude.
-const SERVICE: &str = "group.yitec.rmux.claude";
-const ACCOUNT: &str = "model-profiles";
+pub(crate) const SERVICE: &str = "group.yitec.rmux.claude";
+pub(crate) const ACCOUNT: &str = "model-profiles";
 
 fn store_of(host: &dyn Host) -> Result<&dyn SecretStore, String> {
     host.secrets().ok_or_else(|| NO_STORE.to_owned())
@@ -65,6 +65,18 @@ fn load_store(host: &dyn Host) -> ProfileStore {
     // refusing to start the app over a corrupt preference would be worse than
     // losing the preference. The old bare-array shape is still read.
     ProfileStore::parse(&raw)
+}
+
+/// The whole stored document, as the keychain holds it — for the desktop →
+/// rmux-web sync, which delivers it into the web host's own store under the
+/// same slot. `None` when there are no profiles. Goes through [`load_store`],
+/// so the legacy-service migration and the old bare-array shape apply here too.
+pub(crate) fn store_document(host: &dyn Host) -> Option<String> {
+    let store = load_store(host);
+    if store.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&store).ok()
 }
 
 fn load(host: &dyn Host) -> Vec<ModelProfile> {
@@ -510,6 +522,41 @@ fn plan_delivery(
     Ok(out)
 }
 
+/// Hand **every** model profile to a target's agent, each as the named set
+/// its sessions bind to, labelled with its display name — so a session the
+/// desktop never opened there (a role's `profile: Gemini UI`, a child spawned
+/// with `--profile`) finds its set already in the daemon, and the host knows
+/// the name (`~/.rmux/profile-names.json`, names only).
+///
+/// The operator chose to sync credentials to their servers; the values travel
+/// on stdin like every delivery, never in argv. Returns how many sets went.
+pub async fn sync_all(ctx: &Ctx, target: &dyn Target) -> Result<usize, String> {
+    let store = load_store(ctx.host());
+    if store.profiles.is_empty() {
+        return Ok(0);
+    }
+    let installed = crate::agent::ensure_agent(ctx, target).await?;
+    let mut sent = 0;
+    for p in &store.profiles {
+        deliver(target, &installed.program, &["--kind", p.kind.as_str(), "--set", &p.id, "--label", &p.name], &p.session_set())
+            .await?;
+        sent += 1;
+    }
+    for (kind, id) in &store.defaults {
+        if let Some(p) = store.profile(id).filter(|p| p.kind == *kind) {
+            deliver(
+                target,
+                &installed.program,
+                &["--kind", kind.as_str(), "--set", rmux_claude::env_kind::DEFAULT_SET, "--label", &p.name],
+                &p.session_set(),
+            )
+            .await?;
+            sent += 1;
+        }
+    }
+    Ok(sent)
+}
+
 /// One `rmux-agent setenv …` with the variables on **stdin**. As arguments
 /// they would be in the host's `ps` output for every account on it; the flags
 /// are words from closed sets, ids and display names — never a value.
@@ -681,6 +728,10 @@ pub fn register(r: &mut Registry) {
     r.add("claude_fallback_switch", Web::Yes, |call: Call, a: FallbackSwitchArgs| async move {
         let t = crate::services::resolved(&a.target).await?;
         fallback_switch(call.ctx(), t.as_ref(), &a.session, &a.member).await
+    });
+    r.add("model_profile_sync", Web::Yes, |call: Call, a: FallbackLogArgs| async move {
+        let t = crate::services::resolved(&a.target).await?;
+        sync_all(call.ctx(), t.as_ref()).await
     });
     r.add("model_profiles", Web::Yes, |call: Call, _: NoArgs| async move {
         Ok::<_, String>(model_profiles(call.ctx().host()))

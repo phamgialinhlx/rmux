@@ -142,6 +142,7 @@ export function ClaudePanel({
   skipPermissions,
   modelProfile,
   activeProfile,
+  role,
   bypassApprovals,
   codexSandbox,
   lowLatency,
@@ -197,6 +198,8 @@ export function ClaudePanel({
    * selected would leave a session talking to the last provider used.
    */
   modelProfile?: string;
+  /** The role an agent started this session as; a restart keeps it. */
+  role?: string;
   /**
    * For a fallback chain, the member the host last ran this session on, so a
    * restart resumes there rather than on the first (possibly spent) member.
@@ -594,6 +597,7 @@ export function ClaudePanel({
               bypassApprovals,
               modelProfile,
               lowLatency,
+              role,
               cols: xterm.cols,
               rows: xterm.rows,
               output,
@@ -625,6 +629,7 @@ export function ClaudePanel({
               modelProfile,
               activeProfile,
               lowLatency,
+              role,
               cols: xterm.cols,
               rows: xterm.rows,
               output,

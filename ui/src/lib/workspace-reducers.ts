@@ -87,7 +87,6 @@ export type NewSession = {
     | "modelProfile"
     | "activeProfile"
     | "claudeAccount"
-    | "jiraProject"
     | "contextWindow"
     | "renamed"
     // Carried explicitly rather than surviving by accident through the spread

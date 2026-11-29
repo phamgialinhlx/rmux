@@ -140,7 +140,19 @@ const storage: Pick<Storage, "getItem" | "setItem"> | null =
  *  connect, so it does not need to survive a restart. The "unseen" (finished, not
  *  yet looked at) mark is *derived* from it against the persisted `seen`
  *  watermark — see `isSessionUnseen` — rather than being a stored flag. */
-export type Runtime = { status: SessionStatus; error: string | null; lastStatusAt?: number };
+export type Runtime = {
+  status: SessionStatus;
+  error: string | null;
+  lastStatusAt?: number;
+  /**
+   * A RESTART or HIBERNATE is under way. The pane shows that instead of its
+   * terminal, and it is set **before** the attachment is let go of: a mounted
+   * pane that saw its connection end would reconnect on its own — and a
+   * reconnect landing after the host ended the process would wake the session
+   * straight back up.
+   */
+  pausing?: "restart" | "hibernate";
+};
 const IDLE: Runtime = { status: "idle", error: null };
 
 /** The read/unread watermark: the newest status-change time acknowledged, per
@@ -289,7 +301,6 @@ type State = Core & {
         | "modelProfile"
         | "activeProfile"
         | "claudeAccount"
-        | "jiraProject"
         | "contextWindow"
         | "renamed"
         | "hostName"
@@ -302,6 +313,28 @@ type State = Core & {
   removeSession: (id: string) => void;
   /** Drop this machine's view; the session keeps running on the host. */
   detachSession: (id: string) => void;
+  /**
+   * Hibernate an agent session on its host: let go of this pane's attachment,
+   * then end the process there, keeping the conversation. Resolves to an error
+   * message, or `null` once it is hibernated.
+   */
+  hibernateSession: (id: string) => Promise<string | null>;
+  /**
+   * RESTART: end the agent and start it again on the same conversation with
+   * this session's current settings, on the newest agent build. Hibernate and
+   * wake at once — never RELOAD, which only reattaches.
+   */
+  restartSession: (id: string) => Promise<string | null>;
+  /** Wake a hibernated session: its pane starts again, resumed. */
+  wakeSession: (id: string) => void;
+  /** Mirror which sessions on `serverId` the host reports hibernated. */
+  markHibernated: (serverId: ServerId, hostNames: readonly string[]) => void;
+  /**
+   * Phone only: apply a desktop sync merge (`mobile-sync.ts` › `mergeSync`).
+   * Rows it drops leave **through `detachSession`** — nothing is killed — and
+   * the merged pool replaces this one. Never called on the desktop.
+   */
+  applyMobileSync: (next: { servers: Server[]; projects: Project[]; sessions: SessionV3[]; dropped: readonly string[] }) => void;
   /**
    * Take over a session already running on `serverId`, by its host name.
    *
@@ -351,7 +384,7 @@ type State = Core & {
   renameProject: (id: ProjectId, label: string) => void;
   configureSession: (
     id: string,
-    settings: { claudeAccount?: string; jiraProject?: string; contextWindow?: number },
+    settings: { claudeAccount?: string; contextWindow?: number },
   ) => void;
   setFullscreen: (id: string, fullscreen: boolean) => void;
   /** Session Settings › TRANSPORT. Absent follows the app default — see `SessionV3.lowLatency`. */
@@ -737,17 +770,22 @@ function childProfile(
   kind: string,
   child: { profile?: string; chain?: string },
 ): { modelProfile?: string; activeProfile?: string } {
-  if (parent.kind === kind && parent.modelProfile) {
-    return { modelProfile: parent.modelProfile, activeProfile: parent.activeProfile };
-  }
+  // What the host actually bound the child to comes first: a role (or
+  // `--profile`) can put a child on a different profile from its parent, and
+  // naming the parent's here would move it back on the next restart.
   if (child.chain) return { modelProfile: child.chain, activeProfile: child.profile };
   if (child.profile && child.profile !== "default" && child.profile !== "none") {
     return { modelProfile: child.profile };
+  }
+  if (parent.kind === kind && parent.modelProfile) {
+    return { modelProfile: parent.modelProfile, activeProfile: parent.activeProfile };
   }
   return {};
 }
 
 export const useWorkspace = create<State>((set, get) => {
+  const setPausing = (id: string, pausing: Runtime["pausing"]) =>
+    set((s) => ({ runtime: { ...s.runtime, [id]: { ...(s.runtime[id] ?? IDLE), pausing } } }));
   /**
    * Commit a layout change and everything that follows from what is now in
    * front of the operator: the focused session becomes the active one (the
@@ -1040,6 +1078,121 @@ export const useWorkspace = create<State>((set, get) => {
     land(removeSessionLeaves(get().layout, id));
   },
 
+  hibernateSession: async (id) => {
+    const state = get();
+    const session = state.sessions.find((s) => s.id === id);
+    if (!session || !hasBackend()) return "not available here";
+    const target = state.targetOf(id);
+    setPausing(id, "hibernate");
+    // Let go of this pane's attachment first: the host refuses to end a session
+    // a window is still attached to unless told to, and this window is the one
+    // asking. The handle is dropped locally, like a detach — nothing here kills.
+    const pty = state.live[id];
+    if (pty) await api.claudeStop(pty).catch(() => {});
+    try {
+      await api.sessionHibernate(target, reattachName(session), { force: true, reason: "manual" });
+    } catch (e) {
+      // Still running: put the pane back on it.
+      get().clearLive(id);
+      set((s) => ({
+        sessions: s.sessions.map((x) => (x.id === id ? { ...x, wakes: (x.wakes ?? 0) + 1 } : x)),
+      }));
+      setPausing(id, undefined);
+      return e instanceof Error ? e.message : String(e);
+    }
+    get().clearLive(id);
+    set((s) => ({
+      sessions: s.sessions.map((x) => (x.id === id ? { ...x, hibernated: true } : x)),
+    }));
+    setPausing(id, undefined);
+    schedulePersist(get);
+    return null;
+  },
+
+  restartSession: async (id) => {
+    const state = get();
+    const session = state.sessions.find((s) => s.id === id);
+    if (!session || !hasBackend()) return "not available here";
+    const target = state.targetOf(id);
+    const name = reattachName(session);
+    setPausing(id, "restart");
+    const pty = state.live[id];
+    if (pty) await api.claudeStop(pty).catch(() => {});
+    let error: string | null = null;
+    try {
+      await api.sessionHibernate(target, name, { force: true, reason: "restart" });
+      // No pane of ours was attached, so none will start it on remount: wake it
+      // on the host now, or the restart would leave it asleep.
+      if (!pty) await api.sessionWake(target, name);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    }
+    // Either way the pane starts again: after a hibernate that is the wake
+    // (the host resumes it with this pane's own launch line); after a refusal
+    // it reattaches to the process that is still running.
+    get().clearLive(id);
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === id ? { ...x, hibernated: undefined, wakes: (x.wakes ?? 0) + 1 } : x,
+      ),
+    }));
+    setPausing(id, undefined);
+    schedulePersist(get);
+    return error;
+  },
+
+  wakeSession: (id) => {
+    if (!get().sessions.some((x) => x.id === id && x.hibernated)) return;
+    get().clearLive(id);
+    set((s) => ({
+      sessions: s.sessions.map((x) =>
+        x.id === id ? { ...x, hibernated: undefined, wakes: (x.wakes ?? 0) + 1 } : x,
+      ),
+    }));
+    schedulePersist(get);
+  },
+
+  markHibernated: (serverId, hostNames) => {
+    const names = new Set(hostNames);
+    const state = get();
+    const onServer = new Set(state.projects.filter((p) => p.serverId === serverId).map((p) => p.id));
+    let changed = false;
+    const sessions = state.sessions.map((x) => {
+      if (!onServer.has(x.projectId)) return x;
+      const asleep = names.has(reattachName(x));
+      // A pane this window is attached to is plainly not asleep, whatever an
+      // older reading said.
+      if (asleep && !x.hibernated && !state.live[x.id]) {
+        changed = true;
+        return { ...x, hibernated: true };
+      }
+      if (!asleep && x.hibernated) {
+        changed = true;
+        return { ...x, hibernated: undefined };
+      }
+      return x;
+    });
+    if (!changed) return;
+    set({ sessions });
+    schedulePersist(get);
+  },
+
+  applyMobileSync: (next) => {
+    // Detach first: drops this page's attachment and the row, never the session.
+    for (const id of next.dropped) if (get().sessions.some((s) => s.id === id)) get().detachSession(id);
+    const gone = new Set(next.dropped);
+    const runtime = { ...get().runtime };
+    for (const s of next.sessions) if (!runtime[s.id]) runtime[s.id] = { ...IDLE };
+    set({
+      servers: next.servers,
+      projects: next.projects,
+      sessions: next.sessions.filter((s) => !gone.has(s.id)),
+      runtime,
+    });
+    renormalize();
+    schedulePersist(get);
+  },
+
   adoptServerSession: (serverId, hostName, kind, alias, cwd) => {
     // **Already here? Open it, do not adopt it again.** Adopting twice would put
     // two rows in front of one shell, and the second would attach to the same
@@ -1163,6 +1316,7 @@ export const useWorkspace = create<State>((set, get) => {
       // different kind took that kind's default on the host; the record names
       // the profile id when it is a real one.
       ...childProfile(parent, decision.kind, child),
+      ...(child.role ? { role: child.role } : {}),
     });
     // `rAddSession` makes the new session active; adoption must not.
     core = { ...core, activeSession: keepActive };
@@ -1334,8 +1488,6 @@ export const useWorkspace = create<State>((set, get) => {
               // "" clears; undefined leaves alone — the two must not collapse.
               claudeAccount:
                 settings.claudeAccount === undefined ? x.claudeAccount : settings.claudeAccount || undefined,
-              jiraProject:
-                settings.jiraProject === undefined ? x.jiraProject : settings.jiraProject || undefined,
               contextWindow:
                 settings.contextWindow === undefined ? x.contextWindow : settings.contextWindow || undefined,
             }
@@ -1440,6 +1592,8 @@ export const useWorkspace = create<State>((set, get) => {
     }),
 
   activate: (id, opts) => {
+    // Opening a hibernated session wakes it.
+    get().wakeSession(id);
     // A hidden session comes back on the grid when it is opened.
     if (get().sessions.some((x) => x.id === id && x.hidden)) {
       set({ sessions: get().sessions.map((x) => (x.id === id ? { ...x, hidden: undefined } : x)) });

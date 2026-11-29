@@ -31,7 +31,7 @@
 //! - **Off means off**: with automatic checks disabled no timer runs and no
 //!   request is made; a manual check still works.
 //! - No process is spawned here (HTTP is in-process), except opening the browser,
-//!   which goes through `auth::open_external` and its `CREATE_NO_WINDOW`.
+//!   which goes through `external::open_external` and its `CREATE_NO_WINDOW`.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -550,7 +550,7 @@ pub async fn update_open(store: State<'_, UpdateStore>, kind: String) -> Result<
         }
     };
     let url = url.ok_or("no newer release is known")?;
-    crate::auth::open_external(url).await.map_err(|e| e.message)
+    crate::external::open_external(url).await.map_err(|e| e.message)
 }
 
 /// "Later": hide the strip for this run.

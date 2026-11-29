@@ -58,6 +58,9 @@ pub async fn codex_start(
     // and is still *applied*, to clear whatever a previous profile left.
     model_profile: Option<String>,
     low_latency: Option<bool>,
+    // The role a coding agent started this session as; its model applies when
+    // the profile names none. See `claude_start`.
+    role: Option<String>,
     cols: u16,
     rows: u16,
     output: Arc<dyn Sink>,
@@ -97,13 +100,25 @@ pub async fn codex_start(
     .await?;
     let profile = applied.profile.clone();
 
+    let role_model = match role.as_deref().filter(|r| !r.is_empty()) {
+        // Not fatal, for the reason given in `claude_start`.
+        Some(r) => match crate::services::role_launch(ctx, &target, r, cwd.as_deref(), "codex").await {
+            Ok(launch) => launch.model,
+            Err(e) => {
+                tracing::warn!("starting without role {r}: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+
     let installed = crate::agent::ensure_agent(ctx, resolved.as_ref()).await?;
 
     let launch = Launch {
         resume,
         sandbox,
         bypass: bypass_approvals.unwrap_or(false),
-        model: profile.as_ref().and_then(|p| p.value("OPENAI_MODEL")).map(str::to_owned),
+        model: profile.as_ref().and_then(|p| p.value("OPENAI_MODEL")).map(str::to_owned).or(role_model),
         base_url: profile.as_ref().and_then(|p| p.value("OPENAI_BASE_URL")).map(str::to_owned),
     };
     let line = codex::launch_line(&launch, None);
@@ -214,6 +229,8 @@ pub struct CodexStartArgs {
     pub model_profile: Option<String>,
     #[serde(default)]
     pub low_latency: Option<bool>,
+    #[serde(default)]
+    pub role: Option<String>,
     pub cols: u16,
     pub rows: u16,
     pub output: String,
@@ -260,6 +277,7 @@ pub fn register(r: &mut Registry) {
             a.bypass_approvals,
             a.model_profile,
             a.low_latency,
+            a.role,
             a.cols,
             a.rows,
             output,

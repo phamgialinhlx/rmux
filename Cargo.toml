@@ -13,7 +13,6 @@ members = [
     "crates/rmux-metrics",
     "crates/rmux-control",
     "crates/rmux-bridge",
-    "crates/rmux-cowork",
     "crates/rmux-core",
     "crates/rmux-app",
     "crates/rmux-web",
@@ -22,7 +21,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.29"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -42,7 +41,6 @@ rmux-agent = { path = "crates/rmux-agent" }
 rmux-metrics = { path = "crates/rmux-metrics" }
 rmux-control = { path = "crates/rmux-control" }
 rmux-bridge = { path = "crates/rmux-bridge" }
-rmux-cowork = { path = "crates/rmux-cowork" }
 rmux-core = { path = "crates/rmux-core" }
 rmux-app = { path = "crates/rmux-app" }
 

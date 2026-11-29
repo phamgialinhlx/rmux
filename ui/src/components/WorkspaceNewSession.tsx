@@ -501,7 +501,7 @@ export function WorkspaceNewSession({ mode, onClose }: { mode: NewMode; onClose:
                     aria-pressed={tab === t}
                     onClick={() => setTab(t)}
                   >
-                    {t === "resume" ? "RESUME A SESSION" : "NEW FOLDER"}
+                    {t === "resume" ? "RESUME A SESSION" : "CHOOSE A FOLDER"}
                   </button>
                 ))}
               </div>

@@ -756,6 +756,21 @@ pub(crate) fn hostname() -> String {
             }
         }
     }
+    #[cfg(windows)]
+    {
+        // Windows has no `libc::gethostname`, and it sets `%COMPUTERNAME%`, never
+        // `$HOSTNAME` — so without this branch the agent names every Windows host
+        // `"unknown"` (measured on a real Windows 11 host: the rmux CLI's `whoami`
+        // and the bridge both reported `"host":"unknown"`). `COMPUTERNAME` is set
+        // by the OS for every process, so it does not have `$HOSTNAME`'s
+        // login-shell-only problem.
+        if let Ok(name) = std::env::var("COMPUTERNAME") {
+            let name = name.trim().to_owned();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
     std::env::var("HOSTNAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".to_owned())
 }
 

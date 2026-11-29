@@ -31,11 +31,10 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' blob:; object-src 'self' blob:; frame-src 'self' blob: http://localhost:* http://127.0.0.1:* https://localhost:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost models: http://models.localhost",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' blob:; object-src 'self' blob:; frame-src 'self' blob: http://localhost:* http://127.0.0.1:* https://localhost:*; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; child-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost asset: http://asset.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$APPDATA/face-models/*",
           "$APPDATA/backgrounds/*"
         ]
       }

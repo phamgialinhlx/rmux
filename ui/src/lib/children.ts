@@ -48,6 +48,8 @@ export type HostChild = {
   profile?: string;
   /** The fallback chain it inherited. */
   chain?: string;
+  /** The role it was started as (`rmux spawn --role`). */
+  role?: string | null;
 };
 
 export type ChildPool = {

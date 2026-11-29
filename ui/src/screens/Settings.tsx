@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { TitleBar, TITLE_BAR_HEIGHT } from "../components/TitleBar";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -6,8 +6,6 @@ import { ClaudeAccountPanel } from "../components/ClaudeAccountPanel";
 import { ModelProfilesPanel } from "../components/ModelProfilesPanel";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { UpdatesPanel } from "../components/UpdateStrip";
-import { LockPanel } from "../components/LockPanel";
-import { CoworkPanel } from "../components/CoworkPanel";
 import { RedstonePanel } from "../components/RedstonePanel";
 import { AppearancePanel } from "../components/AppearancePanel";
 import { NotificationsPanel } from "../components/NotificationsPanel";
@@ -15,29 +13,17 @@ import { EditorPanel } from "../components/EditorPanel";
 import { ConnectionsPanel } from "../components/ConnectionsPanel";
 import { CommandLinePanel } from "../components/CommandLinePanel";
 import { ShortcutSettings } from "../components/ShortcutSettings";
-import { api, isTauri, type SignedIn } from "../lib/api";
-import { SERVER_KEY } from "../components/SignIn";
 
 /**
  * Settings, in its own window.
  *
- * Three things live here and they are genuinely separate credentials, so the
- * page keeps them separate rather than blending them into one "account" idea:
- *
- * - **Cowork** — the team session. Optional; the workbench works without it.
- * - **The app lock** — a PIN that encrypts that session, and optionally a face.
- * - **Claude** — the credential sessions actually run with, which has nothing to
- *   do with Cowork and is useful on its own.
- *
- * Conflating them was the flaw in the old rail widget: it implied that signing
- * in to one had something to do with the others.
+ * **Claude** is the credential sessions actually run with. **Redstone** lets its
+ * agent drive a server's sessions. The rest configures the app itself.
  */
 
 type Section =
   | "claude"
   | "models"
-  | "lock"
-  | "cowork"
   | "redstone"
   | "notifications"
   | "editor"
@@ -51,8 +37,6 @@ type Section =
 const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: "claude", label: "CLAUDE", blurb: "The account your sessions run as" },
   { id: "models", label: "MODELS", blurb: "Run against Kimi, GLM or a gateway" },
-  { id: "lock", label: "LOCK", blurb: "Ask for a PIN or a face on every start" },
-  { id: "cowork", label: "COWORK", blurb: "Your team's server, if you use one" },
   { id: "redstone", label: "REDSTONE", blurb: "Let its agent drive a server's sessions" },
   { id: "notifications", label: "NOTIFICATIONS", blurb: "When a session wants you" },
   { id: "editor", label: "EDITOR", blurb: "Whether edits save themselves" },
@@ -66,7 +50,6 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
 
 export function Settings() {
   const [section, setSection] = useState<Section>("claude");
-  const [session, setSession] = useState<SignedIn | null>(null);
 
   // The auto-bridge engine deliberately does NOT run in this window. Settings is
   // a transient webview; its sweep fires multi-second SSH-backed commands, and a
@@ -76,23 +59,6 @@ export function Settings() {
   // *displays* the status it publishes to `localStorage`, and toggling the switch
   // here signals the workbench to sweep (see `redstone-auto-bridge.ts`). No long
   // command is ever issued from here.
-
-  // Settings is its own window with its own JS context, so it does not inherit
-  // the workbench's session object and has to ask for itself.
-  useEffect(() => {
-    if (!isTauri()) return;
-    const serverUrl = localStorage.getItem(SERVER_KEY);
-    if (!serverUrl) return;
-
-    let cancelled = false;
-    api
-      .resumeSession(serverUrl)
-      .then((s) => !cancelled && s && setSession(s))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   return (
     // `h-full w-full`, not `h-screen w-screen`. Viewport units resolve against
@@ -171,11 +137,6 @@ export function Settings() {
               <ModelProfilesPanel />
             </ErrorBoundary>
           )}
-          {section === "lock" && (
-            <ErrorBoundary label="App lock">
-              <LockPanel session={session} />
-            </ErrorBoundary>
-          )}
           {section === "notifications" && (
             <ErrorBoundary label="Notifications">
               <NotificationsPanel />
@@ -217,12 +178,6 @@ export function Settings() {
               <DiagnosticsPanel />
             </ErrorBoundary>
           )}
-          {section === "cowork" && (
-            <ErrorBoundary label="Cowork account">
-              <CoworkPanel session={session} onSession={setSession} />
-            </ErrorBoundary>
-          )}
-
           {section === "redstone" && (
             <ErrorBoundary label="Redstone bridge">
               <RedstonePanel />

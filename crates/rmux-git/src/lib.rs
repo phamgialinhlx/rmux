@@ -32,7 +32,7 @@
 //! sides of a comparison are capped and the truncation is *reported*, because a
 //! diff silently cut in half shows changes that are not there.
 
-use rmux_transport::{shell_quote, CommandSpec, Target};
+use rmux_transport::{shell_quote, Target};
 use serde::Serialize;
 
 /// Bytes of any one file version handed to the diff editor.
@@ -87,7 +87,12 @@ const SPLIT: &str = "__RMUX_GIT_SPLIT_9f2c7d__";
 /// so `ok()` still reports whether git succeeded.
 async fn run(target: &dyn Target, script: &str) -> anyhow::Result<(String, bool)> {
     let line = format!("printf '%s' {}; {{ {} }}", shell_quote(START), script);
-    let out = target.exec(&CommandSpec::login_shell().arg("-c").arg(line)).await?;
+    // `helper_shell()` is the login shell on a remote target (for a version
+    // manager's PATH) and a *non-interactive* shell locally — so a sidebar branch
+    // poll on this machine does not source `.zshrc` and run `conda`/`nvm` init on
+    // every one of a dozen folders. The `START` marker below still strips any
+    // preamble a remote login shell prints.
+    let out = target.exec(&target.helper_shell().arg("-c").arg(line)).await?;
     match out.stdout.rsplit_once(START) {
         Some((_preamble, rest)) => Ok((rest.to_string(), out.ok())),
         None => {

@@ -51,8 +51,12 @@ export function Uplink({ target }: { target: TargetRef }) {
 
       {place && (
         <div className="flex items-baseline justify-between gap-2">
-          <span className="micro">SITE</span>
-          <span className="data truncate text-[11px]" style={{ color: "var(--text)" }} title={place}>
+          <span className="micro shrink-0">SITE</span>
+          <span
+            className="data min-w-0 truncate text-right text-[11px]"
+            style={{ color: "var(--text)" }}
+            title={place}
+          >
             {place}
           </span>
         </div>
@@ -88,7 +92,7 @@ function Row({ label, value, busy }: { label: string; value?: string; busy: bool
     <div className="flex items-baseline justify-between gap-2">
       <span className="micro shrink-0">{label}</span>
       <span
-        className="data truncate text-[11px]"
+        className="data min-w-0 truncate text-right text-[11px]"
         style={{ color: value ? "var(--text)" : "var(--text-faint)" }}
         title={value}
       >

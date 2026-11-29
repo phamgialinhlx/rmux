@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PanelLoader } from "./PanelLoader";
+import { HostOverview } from "./HostOverview";
 import { useWorkspace } from "../lib/workspace";
 import { adoptedKind, reattachName, type ServerId } from "../lib/workspace-model";
 import {
@@ -40,9 +41,12 @@ const REFRESH_MS = 4000;
 /** `docker stats` alone takes seconds; polling it at REFRESH_MS overlaps. */
 const DOCKER_REFRESH_MS = 8000;
 
-type Tab = "processes" | "ports" | "docker" | "sessions";
+type Tab = "overview" | "processes" | "ports" | "docker" | "sessions";
 
 const TABS: { id: Tab; label: string }[] = [
+  // First: "which sessions are holding this machine's memory" is the question
+  // the host pane is most often opened to answer.
+  { id: "overview", label: "OVERVIEW" },
   { id: "processes", label: "PROCESSES" },
   { id: "ports", label: "PORTS" },
   { id: "docker", label: "DOCKER" },
@@ -63,7 +67,7 @@ const TABS: { id: Tab; label: string }[] = [
  * timer, and stacking them meant paying for all of them to look at one.
  */
 export function HostPanel({ target, serverId }: { target: TargetRef; serverId: ServerId }) {
-  const [tab, setTab] = useState<Tab>("processes");
+  const [tab, setTab] = useState<Tab>("overview");
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -87,6 +91,7 @@ export function HostPanel({ target, serverId }: { target: TargetRef; serverId: S
       {/* Only the chosen one is mounted, so the others stop polling — the "a
           widget that is switched off must not run" rule, applied to a pane. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {tab === "overview" && <HostOverview target={target} serverId={serverId} />}
         {tab === "processes" && <Processes target={target} />}
         {tab === "ports" && <Ports target={target} />}
         {tab === "docker" && <Docker target={target} />}
@@ -715,7 +720,7 @@ function Sessions({ target, serverId }: { target: TargetRef; serverId: ServerId 
             </span>
             <span className="micro truncate" style={{ color: "var(--text-faint)" }}>
               {s.alias ? `${s.name} · ` : ""}
-              {s.attached ? "attached" : "detached"} · {age(s.ageSeconds)}
+              {s.hibernated ? "☾ hibernated" : s.attached ? "attached" : "detached"} · {age(s.ageSeconds)}
               {s.pid ? ` · pid ${s.pid}` : ""}
             </span>
           </div>

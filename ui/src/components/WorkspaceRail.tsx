@@ -43,6 +43,7 @@ import { CodexSessionPicker } from "./CodexSessionPicker";
 import { RailGrip } from "./RailGrip";
 import type { Project, Server, SessionV3 } from "../lib/workspace-model";
 import { QuickAdd } from "./QuickAdd";
+import { canHibernate } from "./SessionPower";
 
 /**
  * The sidebar — herdr's anatomy, adapted to a multi-machine app.
@@ -310,6 +311,11 @@ function SessionItem({
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<MenuAt | null>(null);
+  const restartSession = useWorkspace((s) => s.restartSession);
+  const hibernateSession = useWorkspace((s) => s.hibernateSession);
+  // A restart or hibernate that the host refused, shown on the row it was asked
+  // of until the next attempt (the inline-outcome rule).
+  const [powerError, setPowerError] = useState<string | null>(null);
   const rename = useWorkspace((s) => s.renameSession);
   const detach = useWorkspace((s) => s.detachSession);
   const removeSession = useWorkspace((s) => s.removeSession);
@@ -367,6 +373,35 @@ function SessionItem({
             }}
             hint="double-click"
           />
+          {canHibernate(session.kind) && (
+            <>
+              <MenuDivider />
+              {session.hibernated ? (
+                <MenuItem label="Wake" hint="same conversation" onClick={() => (setMenu(null), activate(session.id))} />
+              ) : (
+                <>
+                  <MenuItem
+                    label="Restart session"
+                    hint="same conversation"
+                    onClick={() => {
+                      setMenu(null);
+                      setPowerError(null);
+                      void restartSession(session.id).then(setPowerError);
+                    }}
+                  />
+                  <MenuItem
+                    label="Hibernate"
+                    hint="frees its memory"
+                    onClick={() => {
+                      setMenu(null);
+                      setPowerError(null);
+                      void hibernateSession(session.id).then(setPowerError);
+                    }}
+                  />
+                </>
+              )}
+            </>
+          )}
           <MenuDivider />
           {/* Not destructive, so not red — the work keeps running. The hint
               says where it went, because a row vanishing without one reads as
@@ -417,6 +452,22 @@ function SessionItem({
             </span>
           )}
           <ProfileLine session={session} />
+          {session.hibernated && (
+            <span className="sb-parent" title="Hibernated to free memory — open it to wake it on the same conversation">
+              ☾ hibernated
+            </span>
+          )}
+          {powerError && (
+            <button
+              type="button"
+              className="sb-parent truncate text-left"
+              style={{ color: "rgb(var(--primary))" }}
+              title={powerError}
+              onClick={() => setPowerError(null)}
+            >
+              {powerError}
+            </button>
+          )}
         </div>
       ) : editing ? (
         <div className="sb-row-main">

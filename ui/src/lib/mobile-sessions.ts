@@ -28,6 +28,8 @@ export type Row = {
   /** `null` for a terminal — it is not an agent and carries no state. */
   state: AgentState | null;
   lastStatusAt?: number;
+  /** Hibernated on the host: opening it wakes it. */
+  hibernated?: boolean;
 };
 
 export type ProjectGroup = { id: string; label: string; folder: string; agents: Row[]; terminals: Row[]; state: AgentState | null };
@@ -69,6 +71,7 @@ export function groupSessions(input: {
           kind: s.kind,
           state: agentState(s.kind, runtime, input.seen[s.id]),
           lastStatusAt: runtime?.lastStatusAt,
+          ...((s as { hibernated?: boolean }).hibernated ? { hibernated: true } : {}),
         };
         (isChatKind(s.kind) ? agents : terminals).push(row);
       }

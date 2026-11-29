@@ -5,7 +5,17 @@
 //! rmux whoami
 //! rmux list --json
 //! rmux spawn --agent claude|pi|codex|shell [--cwd DIR] [--name LABEL] [--prompt TEXT|-]
-//!            [--skip-permissions] [--timeout S]
+//!            [--role NAME] [--profile NAME|ID] [--skip-permissions] [--timeout S] [--dry-run]
+//! rmux roles [--json] [--cwd DIR]
+//! rmux roles show NAME [--json]
+//! rmux roles new NAME [--description D] [--agent claude|codex|pi] [--profile P] [--model M]
+//!                     [--tools a,b] [--disallowed-tools a,b] [--mcp FILE] [--instructions TEXT|-] [--force]
+//! rmux roles set NAME [same flags as new; "" clears one]
+//! rmux roles rm NAME
+//! rmux profiles [--kind claude|deepseek|openai] [--json]
+//! rmux overview [--json]
+//! rmux hibernate SESSION [--force] | list | auto (--after HOURS | --off) | never SESSION [--off] | forget SESSION
+//! rmux wake SESSION
 //! rmux prompt SESSION TEXT|- [--wait [--until done|blocked|idle]] [--timeout S]
 //! rmux wait SESSION [--until working|blocked|done|idle] [--timeout S]
 //! rmux read SESSION [--lines N] [--source screen|transcript] [--json]
@@ -148,7 +158,8 @@ pub enum Output {
 pub fn handles(command: &str, args: &[String]) -> bool {
     match command {
         "whoami" | "spawn" | "prompt" | "wait" | "read" | "wait-output" | "keys"
-        | "interrupt" | "close" | "children" => true,
+        | "interrupt" | "close" | "children" | "roles" | "profiles" | "overview" | "hibernate"
+        | "wake" => true,
         "list" => args.iter().any(|a| a == "--json"),
         _ => false,
     }
@@ -168,6 +179,11 @@ pub async fn run(command: &str, args: &[String]) -> ExitCode {
         "interrupt" => interrupt(args).await,
         "close" => close(args).await,
         "children" => children_cmd(args).await,
+        "roles" => roles_cmd(args),
+        "profiles" => profiles_cmd(args),
+        "overview" => overview_cmd(args).await,
+        "hibernate" => hibernate_cmd(args).await,
+        "wake" => wake_cmd(args).await,
         other => Err(CliError::usage(format!("unknown command {other}"))),
     };
     match result {
@@ -434,6 +450,24 @@ fn proc_cwd(pid: Option<u32>) -> Option<String> {
 // ---------------------------------------------------------------------------
 // screen text
 
+/// The launch line for a Claude session that will show in the operator's rmux
+/// window (`spawn`, `new`): **fullscreen**, like every Claude the app starts.
+///
+/// It used to be the bridge's line, which is inline (`Rendering::default()`).
+/// The app adopts a spawned child as a fullscreen session, so an inline child
+/// was a pane whose renderer disagreed with what the app expected: the composer
+/// scrolled away and the wheel did not scroll the conversation. Measured on a
+/// host: every agent-spawned child ran `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1
+/// CLAUDE_CODE_DISABLE_MOUSE=1 claude` beside fullscreen parents. The bridge
+/// keeps inline — its callers read the screen, not a pane.
+pub(crate) fn desktop_claude_line(prompt: Option<&str>, args: &[String]) -> String {
+    let mut args: Vec<String> = args.to_vec();
+    if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
+        args.push(p.to_owned());
+    }
+    rmux_claude_core::launch::launch_line(None, &args, rmux_claude_core::launch::Rendering::Fullscreen)
+}
+
 /// A terminal's raw scrollback as readable lines.
 ///
 /// Carriage-return overwrites are collapsed first — within a line only what
@@ -681,6 +715,26 @@ pub(crate) async fn list_value() -> Result<Value, CliError> {
             })
         })
         .collect();
+    // Hibernated sessions are part of the list an agent sees: opening one
+    // (`rmux wake`, `attach`) brings it back.
+    let mut sessions = sessions;
+    for r in crate::hibernate::records() {
+        if all.iter().any(|o| o.summary.name == r.name) {
+            continue;
+        }
+        sessions.push(json!({
+            "session": r.name,
+            "alias": aliases.get(&r.name),
+            "kind": r.kind.as_str(),
+            "status": "hibernated",
+            "cwd": r.cwd,
+            "parent": tree.children.iter().find(|c| c.session == r.name).and_then(|c| c.parent.clone()),
+            "attached": false,
+            "pid": null,
+            "ageSeconds": null,
+            "conversation": r.conversation,
+        }));
+    }
     Ok(json!({ "sessions": sessions }))
 }
 
@@ -771,40 +825,12 @@ fn check_skip_permissions(caller: Option<&str>, parent_command: Option<&str>) ->
 async fn spawn(args: &[String]) -> CliResult {
     let a = Args::parse(
         args,
-        &["--agent", "--cwd", "--name", "--prompt", "--profile", "--timeout"],
-        &["--skip-permissions", "--json"],
+        &["--agent", "--cwd", "--name", "--prompt", "--profile", "--timeout", "--role"],
+        &["--skip-permissions", "--json", "--dry-run"],
     )?;
     if let Some(extra) = a.positional.first() {
         return Err(CliError::usage(format!("unexpected argument {extra:?}")));
     }
-    let kind = match a.value("--agent") {
-        Some("claude") => Kind::Claude,
-        Some("pi") => Kind::Pi,
-        Some("codex") => Kind::Codex,
-        Some("shell") | Some("terminal") => Kind::Terminal,
-        Some(other) => {
-            return Err(CliError::usage(format!(
-                "--agent takes claude, pi, codex or shell, not {other:?}"
-            )));
-        }
-        None => return Err(CliError::usage("--agent claude|pi|codex|shell is required")),
-    };
-    // `--profile` names a credential set the app delivered to this host (a
-    // profile id, or `default`/`none`). Without it the child inherits the
-    // parent's set — see `inherit`.
-    let profile = a.value("--profile").map(str::to_owned);
-    let skip = a.has("--skip-permissions");
-    // For Codex the same switch means `--dangerously-bypass-approvals-and-sandbox`,
-    // under the same parent-latitude rule.
-    if skip && !matches!(kind, Kind::Claude | Kind::Codex) {
-        return Err(CliError::usage("--skip-permissions applies to --agent claude or codex only"));
-    }
-    let timeout = a.timeout(SPAWN_TIMEOUT)?;
-    let label = a.value("--name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
-    let prompt = match a.value("--prompt") {
-        Some(raw) => Some(text_arg(raw)?).filter(|p| !p.trim().is_empty()),
-        None => None,
-    };
 
     // The caller's cwd by default — herdr's rule: work happens where you are
     // unless the operator asked for somewhere else.
@@ -821,6 +847,88 @@ async fn spawn(args: &[String]) -> CliResult {
     if !std::path::Path::new(&cwd).is_dir() {
         return Err(CliError::usage(format!("{cwd} is not a directory")));
     }
+
+    // `--role NAME`: a domain-specific agent defined in `.rmux/roles` (see
+    // `roles`). It decides the harness unless `--agent` agrees with it.
+    let role = match a.value("--role") {
+        Some(name) => Some(
+            crate::roles::load(name, std::path::Path::new(&cwd))
+                .map_err(|e| CliError::new(code::NOT_FOUND, e).with("role", name))?,
+        ),
+        None => None,
+    };
+    let kind = match (a.value("--agent"), &role) {
+        (Some("claude"), _) => Kind::Claude,
+        (Some("pi"), _) => Kind::Pi,
+        (Some("codex"), _) => Kind::Codex,
+        (Some("shell") | Some("terminal"), None) => Kind::Terminal,
+        (Some("shell") | Some("terminal"), Some(_)) => {
+            return Err(CliError::usage("a role runs an agent; --agent shell cannot take --role"));
+        }
+        (Some(other), _) => {
+            return Err(CliError::usage(format!(
+                "--agent takes claude, pi, codex or shell, not {other:?}"
+            )));
+        }
+        (None, Some(r)) => match r.harness {
+            crate::roles::Harness::Claude => Kind::Claude,
+            crate::roles::Harness::Codex => Kind::Codex,
+            crate::roles::Harness::Pi => Kind::Pi,
+        },
+        (None, None) => return Err(CliError::usage("--agent claude|pi|codex|shell (or --role NAME) is required")),
+    };
+    if let Some(r) = &role
+        && r.harness.as_str() != kind.as_str()
+    {
+        return Err(CliError::usage(format!(
+            "role {} runs on {}, not {}; drop --agent or change the role",
+            r.name,
+            r.harness.as_str(),
+            kind.as_str()
+        )));
+    }
+    // `--profile` names a credential set the app delivered to this host (a
+    // profile id or name, or `default`/`none`). Without it a role's own profile
+    // applies, and without that the child inherits the parent's set — see
+    // `inherit`.
+    let profile_wanted = a.value("--profile").or(role.as_ref().and_then(|r| r.profile.as_deref()));
+    let profile = match (profile_wanted, rmux_claude_core::env_kind::for_session(child_name(kind).as_str())) {
+        (Some(p), Some(env)) => Some(
+            dirs::home_dir()
+                .map(|h| crate::roles::resolve_profile(&h, env, p))
+                .unwrap_or_else(|| Ok(p.to_owned()))
+                .map_err(|e| CliError::new(code::NOT_FOUND, e))?,
+        ),
+        (p, _) => p.map(str::to_owned),
+    };
+    let skip = a.has("--skip-permissions");
+    // For Codex the same switch means `--dangerously-bypass-approvals-and-sandbox`,
+    // under the same parent-latitude rule.
+    if skip && !matches!(kind, Kind::Claude | Kind::Codex) {
+        return Err(CliError::usage("--skip-permissions applies to --agent claude or codex only"));
+    }
+    let timeout = a.timeout(SPAWN_TIMEOUT)?;
+    let label = a.value("--name").map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+    let prompt = match a.value("--prompt") {
+        Some(raw) => Some(text_arg(raw)?).filter(|p| !p.trim().is_empty()),
+        None => None,
+    };
+    // Claude takes the role as an appended system prompt (a file); Codex and pi
+    // have no switch for that, so their instructions open the first message.
+    let mut role_args: Vec<String> = Vec::new();
+    let prompt = match (&role, kind) {
+        (Some(r), Kind::Claude) => {
+            let home = dirs::home_dir().ok_or_else(|| CliError::new(code::FAILED, "no home directory"))?;
+            let file = crate::roles::write_prompt(&home, r)
+                .map_err(|e| CliError::new(code::FAILED, format!("could not write the role's instructions: {e}")))?;
+            role_args = crate::roles::claude_args(r, &file);
+            prompt
+        }
+        (Some(r), _) => Some(crate::roles::first_message(r, prompt.as_deref())),
+        (None, _) => prompt,
+    };
+    // A role's sessions are named for it unless `--name` says otherwise.
+    let label = label.or_else(|| role.as_ref().map(|r| r.name.clone()));
 
     let parent = caller();
     let before = attach::list().await?;
@@ -843,20 +951,40 @@ async fn spawn(args: &[String]) -> CliResult {
     };
     let line = match kind {
         Kind::Claude => {
-            let extra: Vec<String> = if skip { vec![SKIP_PERMISSIONS.to_owned()] } else { Vec::new() };
-            Some(bridge::launch_line_for(Agent::Claude, launch_prompt, None, &extra))
+            let mut extra: Vec<String> = if skip { vec![SKIP_PERMISSIONS.to_owned()] } else { Vec::new() };
+            extra.extend(role_args.iter().cloned());
+            Some(desktop_claude_line(launch_prompt, &extra))
         }
         Kind::Pi => Some(bridge::launch_line_for(Agent::Pi, launch_prompt, label.as_deref(), &[])),
         // The same line the desktop app builds — one definition. No profile:
         // `--profile` was refused above, so the host's own Codex login is used.
         Kind::Codex => Some(rmux_claude_core::codex::launch_line(
-            &rmux_claude_core::codex::Launch { bypass: skip, ..Default::default() },
+            &rmux_claude_core::codex::Launch {
+                bypass: skip,
+                model: role.as_ref().and_then(|r| r.model.clone()),
+                ..Default::default()
+            },
             launch_prompt,
         )),
         Kind::Terminal => None,
     };
 
     let session = child_name(kind);
+    if a.has("--dry-run") {
+        // What would start, and nothing else: no session, no record, no alias.
+        // The role's instruction file is already written (content-addressed).
+        return Ok(Output::Json(json!({
+            "dryRun": true,
+            "kind": kind.as_str(),
+            "cwd": cwd,
+            "name": label,
+            "role": role.as_ref().map(|r| r.name.clone()),
+            "roleSource": role.as_ref().map(|r| r.source.clone()),
+            "profile": profile,
+            "line": line,
+            "typedPrompt": typed_prompt.is_some(),
+        })));
+    }
     let parent_binding = match parent.as_deref() {
         Some(p) => attach::binding_anywhere(p).await,
         None => None,
@@ -892,15 +1020,38 @@ async fn spawn(args: &[String]) -> CliResult {
             created_at: now_ms(),
             profile: binding.as_ref().map(|b| b.set.clone()),
             chain: binding.as_ref().and_then(|b| b.chain.as_ref()).map(|c| c.id.clone()),
+            role: role.as_ref().map(|r| r.name.clone()),
         },
         &live,
     )?;
-    if let Some(label) = &label
-        && let Err(e) = alias::set(&session, label, &live)
-    {
-        // A session that started but could not be named is still a session.
-        tracing::warn!(error = %e, "could not name the spawned session");
-    }
+    // A role's default name may already be taken by another session of the
+    // same role, so it counts up (`qa`, `qa-2`, …); an explicit `--name` is
+    // tried once, as given.
+    let label = match &label {
+        Some(l) => {
+            let tries: Vec<String> = if a.value("--name").is_some() {
+                vec![l.clone()]
+            } else {
+                std::iter::once(l.clone()).chain((2..=20).map(|n| format!("{l}-{n}"))).collect()
+            };
+            let mut named = None;
+            for t in tries {
+                match alias::set(&session, &t, &live) {
+                    Ok(()) => {
+                        named = Some(t);
+                        break;
+                    }
+                    Err(e) => tracing::debug!(error = %e, "name {t} not available"),
+                }
+            }
+            // A session that started but could not be named is still a session.
+            if named.is_none() {
+                tracing::warn!("could not name the spawned session");
+            }
+            named.or(Some(l.clone()))
+        }
+        None => None,
+    };
 
     let state = wait_ready(&session, kind, timeout).await?;
 
@@ -925,6 +1076,7 @@ async fn spawn(args: &[String]) -> CliResult {
         "parent": parent,
         "profile": binding.as_ref().map(|b| b.set.clone()),
         "chain": binding.as_ref().and_then(|b| b.chain.as_ref()).map(|c| c.id.clone()),
+        "role": role.as_ref().map(|r| r.name.clone()),
         "status": state.as_str(),
     })))
 }
@@ -1342,9 +1494,462 @@ async fn children_cmd(args: &[String]) -> CliResult {
     Ok(Output::Json(serde_json::to_value(tree).map_err(anyhow::Error::from)?))
 }
 
+
+// ---------------------------------------------------------------------------
+// roles
+
+/// Roles are **per project**: `<project>/.rmux/roles/<name>.md` (or
+/// `<name>/ROLE.md` with a `skills/` folder), where the project is the nearest
+/// folder with a `.git`. Everything here is a command so an agent can manage
+/// roles for the operator without anyone opening the app:
+///
+/// - `rmux roles` lists them; `show` prints one;
+/// - `new` writes one from flags (instructions as text or `-` for stdin);
+/// - `set` changes some fields and keeps the rest (`""` clears a field);
+/// - `rm` deletes one.
+fn roles_cmd(args: &[String]) -> CliResult {
+    use crate::roles::{self, Harness, RoleSpec};
+    const VALUES: &[&str] = &[
+        "--cwd", "--description", "--agent", "--profile", "--model", "--tools",
+        "--disallowed-tools", "--mcp", "--instructions",
+    ];
+    let a = Args::parse(args, VALUES, &["--json", "--force"])?;
+    let cwd = match a.value("--cwd") {
+        Some(dir) => bridge::expand_home(dir)?,
+        None => caller_cwd()?,
+    };
+    let cwd = std::path::PathBuf::from(cwd);
+    let project = roles::project_root(&cwd);
+    let named = |verb: &str| -> Result<String, CliError> {
+        let name = a.positional.get(1).ok_or_else(|| CliError::usage(format!("roles {verb} needs a NAME")))?;
+        if !roles::valid_name(name) {
+            return Err(CliError::usage(format!("{name:?} is not a role name (letters, digits, - _ .)")));
+        }
+        Ok(name.clone())
+    };
+    let fail = |e: String| CliError::new(code::FAILED, e);
+    // Flags shared by `new` and `set`: only the ones given change anything.
+    let apply = |spec: &mut RoleSpec| -> Result<(), CliError> {
+        let opt = |v: &str| Some(v.trim().to_owned()).filter(|s| !s.is_empty());
+        let items = |v: &str| v.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        if let Some(v) = a.value("--description") { spec.description = opt(v); }
+        if let Some(v) = a.value("--profile") { spec.profile = opt(v); }
+        if let Some(v) = a.value("--model") { spec.model = opt(v); }
+        if let Some(v) = a.value("--mcp") { spec.mcp = opt(v); }
+        if let Some(v) = a.value("--tools") { spec.tools = items(v); }
+        if let Some(v) = a.value("--disallowed-tools") { spec.disallowed_tools = items(v); }
+        if let Some(v) = a.value("--agent") {
+            spec.harness = Some(match v {
+                "claude" => Harness::Claude,
+                "codex" => Harness::Codex,
+                "pi" => Harness::Pi,
+                other => return Err(CliError::usage(format!("--agent is claude, codex or pi, not {other:?}"))),
+            });
+        }
+        if let Some(v) = a.value("--instructions") {
+            spec.instructions = Some(text_arg(v)?);
+        }
+        Ok(())
+    };
+    let describe = |r: &roles::Role| {
+        json!({
+            "name": r.name,
+            "description": r.description,
+            "agent": r.harness.as_str(),
+            "profile": r.profile,
+            "model": r.model,
+            "tools": r.tools,
+            "disallowedTools": r.disallowed_tools,
+            "mcp": r.mcp,
+            "skills": r.skills_dir,
+            "source": r.source,
+        })
+    };
+
+    match a.positional.first().map(String::as_str) {
+        None | Some("list") => {
+            let all = roles::list_all(&cwd);
+            if a.has("--json") {
+                let items: Vec<Value> = all
+                    .iter()
+                    .map(|r| match r {
+                        Ok(r) => describe(r),
+                        Err(e) => json!({ "error": e }),
+                    })
+                    .collect();
+                return Ok(Output::Json(json!({ "project": project, "roles": items })));
+            }
+            if all.is_empty() {
+                return Ok(Output::Text(format!(
+                    "No roles in {}. Create one with `rmux roles new NAME --description … --instructions -`.",
+                    project.display()
+                )));
+            }
+            let mut out = String::new();
+            for r in all {
+                match r {
+                    Ok(r) => {
+                        let mut extra = vec![r.harness.as_str().to_owned()];
+                        if let Some(p) = &r.profile {
+                            extra.push(format!("profile {p}"));
+                        }
+                        if let Some(m) = &r.model {
+                            extra.push(format!("model {m}"));
+                        }
+                        out.push_str(&format!(
+                            "{}\t{}\t({})\n",
+                            r.name,
+                            r.description.as_deref().unwrap_or("-"),
+                            extra.join(", ")
+                        ));
+                    }
+                    Err(e) => out.push_str(&format!("!\t{e}\n")),
+                }
+            }
+            Ok(Output::Text(out))
+        }
+        Some("show") => {
+            let name = named("show")?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            if a.has("--json") {
+                let mut v = describe(&role);
+                v["instructions"] = json!(role.body);
+                return Ok(Output::Json(v));
+            }
+            let text = std::fs::read_to_string(&role.source).map_err(|e| fail(format!("{}: {e}", role.source.display())))?;
+            Ok(Output::Text(format!("# {}\n{text}", role.source.display())))
+        }
+        Some("new") => {
+            let name = named("new")?;
+            let dir = roles::roles_dir(&cwd);
+            let path = dir.join(format!("{name}.md"));
+            if dir.join(&name).join("ROLE.md").exists() {
+                return Err(fail(format!("role {name} is a folder ({}); use `roles set`", dir.join(&name).display())));
+            }
+            if path.exists() && !a.has("--force") {
+                return Err(fail(format!(
+                    "role {name} already exists ({}); use `roles set {name} …` to change it, or --force to replace it",
+                    path.display()
+                )));
+            }
+            let mut spec = RoleSpec::default();
+            apply(&mut spec)?;
+            let text = roles::render(&name, &spec).map_err(fail)?;
+            std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(&path, text))
+                .map_err(|e| fail(format!("{}: {e}", path.display())))?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            Ok(Output::Json(with_profile_check(json!({ "created": true, "role": describe(&role) }), &role)))
+        }
+        Some("set") => {
+            let name = named("set")?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            let mut spec = RoleSpec::of(&role);
+            apply(&mut spec)?;
+            let text = roles::render(&name, &spec).map_err(fail)?;
+            std::fs::write(&role.source, text).map_err(|e| fail(format!("{}: {e}", role.source.display())))?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            Ok(Output::Json(with_profile_check(json!({ "updated": true, "role": describe(&role) }), &role)))
+        }
+        Some("rm") => {
+            let name = named("rm")?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            let removed = if role.source.file_name().and_then(|n| n.to_str()) == Some("ROLE.md") {
+                // A folder role may hold skills someone wrote by hand; the whole
+                // folder goes, and it is named so nothing is lost silently.
+                let folder = role.source.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+                std::fs::remove_dir_all(&folder).map_err(|e| fail(format!("{}: {e}", folder.display())))?;
+                folder
+            } else {
+                std::fs::remove_file(&role.source).map_err(|e| fail(format!("{}: {e}", role.source.display())))?;
+                role.source.clone()
+            };
+            Ok(Output::Json(json!({ "removed": name, "path": removed })))
+        }
+        // What a role adds to its agent's launch line, read fresh from the file
+        // — for the desktop app restarting a role's session, so the restart
+        // keeps the role (and picks up edits to it). Claude gets its flags and
+        // the instructions file; Codex its model; pi nothing (its instructions
+        // opened the conversation, which a restart resumes).
+        Some("args") => {
+            let name = named("args")?;
+            let role = roles::load(&name, &cwd).map_err(fail)?;
+            let args = match role.harness {
+                Harness::Claude => {
+                    let home = dirs::home_dir().ok_or_else(|| fail("no home directory".into()))?;
+                    let file = roles::write_prompt(&home, &role)
+                        .map_err(|e| fail(format!("could not write the role's instructions: {e}")))?;
+                    roles::claude_args(&role, &file)
+                }
+                Harness::Codex | Harness::Pi => Vec::new(),
+            };
+            Ok(Output::Json(json!({
+                "name": role.name,
+                "agent": role.harness.as_str(),
+                "args": args,
+                "model": role.model,
+                "profile": role.profile,
+            })))
+        }
+        Some(other) => Err(CliError::usage(format!(
+            "roles takes list, show, new, set, rm or args, not {other:?}"
+        ))),
+    }
+}
+
+/// Saved either way — the operator may add the profile later — but a name that
+/// does not resolve on this host is said now, not at the role's first spawn.
+fn with_profile_check(mut v: Value, role: &crate::roles::Role) -> Value {
+    let Some(p) = role.profile.as_deref() else { return v };
+    let kind = match role.harness {
+        crate::roles::Harness::Claude => "claude",
+        crate::roles::Harness::Codex => "openai",
+        crate::roles::Harness::Pi => {
+            v["warning"] = json!("pi takes no model profile; this one is ignored");
+            return v;
+        }
+    };
+    match dirs::home_dir().map(|h| crate::roles::resolve_profile(&h, kind, p)) {
+        Some(Ok(id)) => v["profileId"] = json!(id),
+        Some(Err(e)) => v["warning"] = json!(e),
+        None => {}
+    }
+    v
+}
+
+// ---------------------------------------------------------------------------
+// overview and hibernation
+
+fn mem_info() -> (Option<u64>, Option<u64>) {
+    let Ok(text) = std::fs::read_to_string("/proc/meminfo") else { return (None, None) };
+    let field = |name: &str| {
+        text.lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|kb| kb * 1024)
+    };
+    (field("MemTotal:"), field("MemAvailable:").or_else(|| field("MemFree:")))
+}
+
+/// `rmux overview`: every session on this host — running ones with the memory
+/// and CPU of their whole process tree, status, idle time and whether a window
+/// is attached, then the hibernated ones and the auto-hibernate settings.
+async fn overview_cmd(args: &[String]) -> CliResult {
+    use crate::hibernate;
+    let a = Args::parse(args, &[], &["--json"])?;
+    let aliases = alias::load();
+    let all = observe_all().await?;
+    let summaries: Vec<SessionSummary> = all.iter().map(|o| o.summary.clone()).collect();
+    let table = hibernate::process_table();
+    let usage = hibernate::usage_by_session(&summaries, &table);
+    let config = hibernate::config();
+    let now = crate::fallback::now();
+    let mut total = 0u64;
+    let sessions: Vec<Value> = all
+        .iter()
+        .map(|o| {
+            let name = &o.summary.name;
+            let (memory, cpu, cwd) = usage.get(name).cloned().map(|(m, c, w)| (Some(m), Some(c), w)).unwrap_or((None, None, None));
+            total += memory.unwrap_or(0);
+            let kind = hibernate::kind_of(name, o.summary.command.as_deref());
+            let idle = o.status.as_ref().filter(|s| s.status == "idle").and_then(|s| s.updated_at).map(|t| {
+                let t = if t > 100_000_000_000 { t / 1000 } else { t };
+                now.saturating_sub(t)
+            });
+            json!({
+                "session": name,
+                "alias": aliases.get(name),
+                "kind": kind.map(|k| k.as_str()).unwrap_or("terminal"),
+                "status": o.state().as_str(),
+                "pid": o.summary.pid,
+                "attached": o.summary.attached,
+                "ageSeconds": o.summary.age_seconds,
+                "idleSeconds": idle,
+                "memory": memory,
+                "cpu": cpu,
+                "cwd": cwd.or_else(|| o.status.as_ref().and_then(|s| s.cwd.clone())),
+                "hibernatable": kind.is_some(),
+                "never": config.never.contains(name),
+            })
+        })
+        .collect();
+    let hibernated: Vec<Value> = hibernate::records()
+        .into_iter()
+        .filter(|r| !all.iter().any(|o| o.summary.name == r.name))
+        .map(|r| {
+            json!({
+                "session": r.name,
+                "alias": aliases.get(&r.name),
+                "kind": r.kind.as_str(),
+                "cwd": r.cwd,
+                "hibernatedAt": r.hibernated_at,
+                "memory": r.memory,
+                "reason": r.reason,
+                "never": config.never.contains(&r.name),
+            })
+        })
+        .collect();
+    let (mem_total, mem_available) = mem_info();
+    if a.has("--json") {
+        return Ok(Output::Json(json!({
+            "sessions": sessions,
+            "hibernated": hibernated,
+            "auto": { "afterHours": config.after_hours, "never": config.never },
+            "host": { "memTotal": mem_total, "memAvailable": mem_available },
+            "sessionMemory": total,
+        })));
+    }
+    let mb = |v: &Value| v.as_u64().map(|b| format!("{} MB", b >> 20)).unwrap_or_else(|| "-".into());
+    let mut out = String::from("SESSION\tKIND\tSTATUS\tMEMORY\tATTACHED\n");
+    for s in &sessions {
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\n",
+            s["alias"].as_str().or(s["session"].as_str()).unwrap_or("?"),
+            s["kind"].as_str().unwrap_or("?"),
+            s["status"].as_str().unwrap_or("?"),
+            mb(&s["memory"]),
+            if s["attached"].as_bool() == Some(true) { "yes" } else { "no" },
+        ));
+    }
+    for h in &hibernated {
+        out.push_str(&format!(
+            "{}\t{}\thibernated\t({} freed)\tno\n",
+            h["alias"].as_str().or(h["session"].as_str()).unwrap_or("?"),
+            h["kind"].as_str().unwrap_or("?"),
+            mb(&h["memory"]),
+        ));
+    }
+    out.push_str(&format!(
+        "\n{} MB in sessions · auto-hibernate {}\n",
+        total >> 20,
+        config.after_hours.map(|h| format!("after {h}h idle")).unwrap_or_else(|| "off".into())
+    ));
+    Ok(Output::Text(out))
+}
+
+/// `rmux hibernate`: end an agent session's process to free its memory, keeping
+/// its conversation to resume when it is opened again (see `hibernate`).
+async fn hibernate_cmd(args: &[String]) -> CliResult {
+    use crate::hibernate;
+    let a = Args::parse(args, &["--after", "--reason"], &["--json", "--force", "--off"])?;
+    let fail = |e: String| CliError::new(code::FAILED, e);
+    match a.positional.first().map(String::as_str) {
+        None => Err(CliError::usage("hibernate takes SESSION, list, auto, never or forget")),
+        Some("list") => Ok(Output::Json(json!({ "hibernated": hibernate::records() }))),
+        Some("auto") => {
+            let mut config = hibernate::config();
+            config.after_hours = match (a.value("--after"), a.has("--off")) {
+                (_, true) => None,
+                (Some(h), false) => Some(
+                    h.parse::<u32>()
+                        .ok()
+                        .filter(|h| (1..=24 * 365).contains(h))
+                        .ok_or_else(|| CliError::usage(format!("--after takes whole hours (1 or more), not {h:?}")))?,
+                ),
+                (None, false) => return Ok(Output::Json(json!({ "afterHours": config.after_hours, "never": config.never }))),
+            };
+            hibernate::save_config(&config).map_err(|e| fail(e.to_string()))?;
+            // The check runs in the daemon; make sure one is running so it
+            // happens with the app closed.
+            if config.after_hours.is_some() {
+                let _ = attach::ensure_daemon().await;
+            }
+            Ok(Output::Json(json!({ "afterHours": config.after_hours, "never": config.never })))
+        }
+        Some("never") => {
+            let raw = a.positional.get(1).ok_or_else(|| CliError::usage("hibernate never needs a SESSION"))?;
+            let name = alias::resolve(raw);
+            let mut config = hibernate::config();
+            if a.has("--off") {
+                config.never.remove(&name);
+            } else {
+                config.never.insert(name.clone());
+            }
+            hibernate::save_config(&config).map_err(|e| fail(e.to_string()))?;
+            Ok(Output::Json(json!({ "session": name, "never": config.never.contains(&name) })))
+        }
+        Some("forget") => {
+            let raw = a.positional.get(1).ok_or_else(|| CliError::usage("hibernate forget needs a SESSION"))?;
+            let name = alias::resolve(raw);
+            Ok(Output::Json(json!({ "session": name, "forgotten": hibernate::forget(&name) })))
+        }
+        Some(raw) => {
+            let name = alias::resolve(raw);
+            let reason = match a.value("--reason") {
+                Some(r @ ("manual" | "restart")) => r,
+                Some(other) => return Err(CliError::usage(format!("--reason is manual or restart, not {other:?}"))),
+                None => "manual",
+            };
+            let record = hibernate::hibernate(&name, a.has("--force"), reason).await.map_err(|e| fail(e.0))?;
+            Ok(Output::Json(json!({ "hibernated": record })))
+        }
+    }
+}
+
+/// `rmux wake SESSION`: bring a hibernated session back without opening it —
+/// the same resume as opening its pane.
+async fn wake_cmd(args: &[String]) -> CliResult {
+    let a = Args::parse(args, &[], &["--json"])?;
+    let raw = a.positional.first().ok_or_else(|| CliError::usage("wake needs a SESSION"))?;
+    let name = alias::resolve(raw);
+    let record = crate::hibernate::records()
+        .into_iter()
+        .find(|r| r.name == name)
+        .ok_or_else(|| CliError::new(code::NOT_FOUND, format!("{name} is not hibernated")))?;
+    let cwd = record.cwd.clone().or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned())).unwrap_or_else(|| "/".into());
+    attach::spawn_detached_bound(&name, &cwd, None, 120, 40, record.binding.clone())
+        .await
+        .map_err(|e| CliError::new(code::FAILED, format!("could not wake {name}: {e}")))?;
+    Ok(Output::Json(json!({ "woke": name, "conversation": record.conversation })))
+}
+
+/// `rmux profiles`: the model profiles the desktop app has sent to this host,
+/// by name — what a role's `profile:` or `spawn --profile` can name. Names and
+/// ids only; the credentials stay in the daemon.
+fn profiles_cmd(args: &[String]) -> CliResult {
+    let a = Args::parse(args, &["--kind"], &["--json"])?;
+    let home = dirs::home_dir().ok_or_else(|| CliError::new(code::FAILED, "no home directory"))?;
+    let names = crate::roles::profile_names(&home);
+    let wanted = a.value("--kind");
+    let rows: Vec<(String, String, String)> = names
+        .iter()
+        .filter(|(kind, _)| wanted.is_none_or(|w| w == kind.as_str()))
+        .flat_map(|(kind, m)| m.iter().map(move |(id, name)| (kind.clone(), id.clone(), name.clone())))
+        .collect();
+    if a.has("--json") {
+        let items: Vec<Value> = rows
+            .iter()
+            .map(|(kind, id, name)| json!({ "kind": kind, "id": id, "name": name }))
+            .collect();
+        return Ok(Output::Json(json!({ "profiles": items })));
+    }
+    if rows.is_empty() {
+        return Ok(Output::Text(
+            "No model profiles on this host yet. Open rmux on the desktop: it sends every profile \
+             (Settings › Models) to your servers when it starts."
+                .into(),
+        ));
+    }
+    let mut out = String::from("kind\tname\tid\n");
+    for (kind, id, name) in rows {
+        out.push_str(&format!("{kind}\t{name}\t{id}\n"));
+    }
+    out.push_str("\nclaude profiles run claude roles, deepseek runs dsh, openai runs codex roles.\n");
+    Ok(Output::Text(out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spawned_claude_runs_fullscreen_like_the_app_s() {
+        let line = desktop_claude_line(Some("hi there"), &["--model".into(), "sonnet".into()]);
+        assert!(line.contains("CLAUDE_CODE_NO_FLICKER=1"), "{line}");
+        assert!(!line.contains("DISABLE_ALTERNATE_SCREEN"), "{line}");
+        assert!(line.ends_with("claude --model sonnet 'hi there'"), "{line}");
+    }
 
     #[test]
     fn claude_vocabulary_maps_onto_herdr_s() {

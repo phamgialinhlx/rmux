@@ -63,6 +63,9 @@ pub struct Child {
     /// The fallback chain it is on, when it inherited one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chain: Option<String>,
+    /// The role it was started as (`rmux spawn --role`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,8 +191,18 @@ fn lock() -> Lock {
     Lock(None)
 }
 
+/// A hibernated session has not ended — it will be woken under the same name —
+/// so its entry (its parent, its role, its profile) must survive pruning, or
+/// the app would close its pane as ended and never re-adopt it.
+fn with_hibernated(live: &[String]) -> Vec<String> {
+    let mut all = live.to_vec();
+    all.extend(crate::hibernate::names());
+    all
+}
+
 /// Record a new child, pruning against `live` in the same write.
 pub fn record(child: Child, live: &[String]) -> anyhow::Result<()> {
+    let live = &with_hibernated(live);
     let _lock = lock();
     let mut all = prune(load(), live);
     all.children.retain(|c| c.session != child.session);
@@ -199,6 +212,7 @@ pub fn record(child: Child, live: &[String]) -> anyhow::Result<()> {
 
 /// The pruned list, written back when pruning changed anything.
 pub fn read_pruned(live: &[String]) -> anyhow::Result<Children> {
+    let live = &with_hibernated(live);
     let _lock = lock();
     let before = load();
     let after = prune(before.clone(), live);
@@ -222,6 +236,7 @@ mod tests {
             created_at: 1,
             profile: None,
             chain: None,
+            role: None,
         }
     }
 

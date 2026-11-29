@@ -438,6 +438,24 @@ pub trait Target: Send + Sync + 'static {
     /// block the UI thread.
     fn build_command(&self, spec: &CommandSpec) -> anyhow::Result<ResolvedCommand>;
 
+    /// The shell for a short, non-interactive helper command — a sidebar
+    /// `git status` poll, a `rev-parse`. The caller combines it with
+    /// `-c <line>`.
+    ///
+    /// The default is the **login** shell: a remote target needs `-l -i` so a
+    /// version manager's PATH exists (see [`CommandSpec::login_shell`]).
+    /// [`LocalTarget`] overrides it with a plain **non-interactive** shell,
+    /// because this process already holds the adopted login PATH — so a helper
+    /// resolves `git` without re-sourcing `.zshrc`. Sourcing it per poll is what
+    /// ran `conda`/`nvm` init on every one of a dozen sidebar git polls and drove
+    /// a real machine's load average into the hundreds; the helper is a one-shot
+    /// script that needs none of it. The branch lives in the impl, like
+    /// [`Target::open_channel`] and [`Target::disconnect`], never in the feature
+    /// code that calls this.
+    fn helper_shell(&self) -> CommandSpec {
+        CommandSpec::login_shell()
+    }
+
     /// Resolve `spec` **and reserve the channel it will ride**, returning both.
     ///
     /// The async counterpart of [`Target::build_command`], and it exists for

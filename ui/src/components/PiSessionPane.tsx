@@ -1,3 +1,4 @@
+import { SessionPowerButton } from "./SessionPower";
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkspace } from "../lib/workspace";
@@ -43,11 +44,11 @@ import { effectiveLowLatency } from "../lib/transport-default";
  * status/transcript polls are skipped because pi exposes neither.
  *
  * The sub-views mirror the Claude pane's, minus the ones pi has no notion of
- * (the in-pane Jira board, model, permissions): **transcript, files, git**,
+ * (model, permissions): **transcript, files, git**,
  * **settings** and the **companion terminal split**. Settings is shared with the
  * Claude pane verbatim — `SessionSettings` reads everything it needs from the
  * store and renders only the sections that apply to the session's kind, so pi
- * gets TRANSPORT and the Jira project and none of the Claude-only ones. It is
+ * gets TRANSPORT and none of the Claude-only ones. It is
  * here because TRANSPORT is a property of the *connection*, which pi has just as
  * much as Claude does; leaving it out was what made the low-latency toggle
  * reachable from exactly one of the three session kinds.
@@ -121,6 +122,7 @@ export function PiSessionPane({ session }: { session: SessionV3 }) {
   // git, and the companion shell. Each sub-view opens with a `←` back to pi.
   const headerActions = (
     <>
+      <SessionPowerButton session={session} />
       <IconButton label="Open the transcript" onClick={() => setView("transcript")}>
         <Icon d={TRANSCRIPT_PATH} />
       </IconButton>

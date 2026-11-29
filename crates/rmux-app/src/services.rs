@@ -68,6 +68,10 @@ pub struct AgentSession {
     /// ours to inspect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// Ended to free its memory; opening it resumes the conversation. No pid,
+    /// nothing attached, nothing consuming.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hibernated: bool,
 }
 
 /// `docker ps` joined with `docker stats`, or a reason there is nothing to show.
@@ -358,7 +362,54 @@ fn parse_agent_row(row: &str) -> Option<AgentSession> {
         memory: None,
         cpu: None,
         cwd: None,
+        hibernated: false,
     })
+}
+
+/// Hibernated sessions, from the host's `~/.rmux/hibernated.json`, as rows the
+/// session lists can show and open (opening one wakes it). Tolerant: anything
+/// unreadable is simply not listed.
+fn hibernated_rows(json: &str, now: u64) -> Vec<AgentSession> {
+    let Ok(serde_json::Value::Array(rows)) = serde_json::from_str::<serde_json::Value>(json.trim()) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|r| {
+            let name = r.get("name")?.as_str()?.to_owned();
+            Some(AgentSession {
+                name,
+                alias: None,
+                pid: None,
+                age_seconds: now.saturating_sub(r.get("hibernatedAt").and_then(|v| v.as_u64()).unwrap_or(now)),
+                attached: false,
+                command: r.get("command").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+                memory: None,
+                cpu: None,
+                cwd: r.get("cwd").and_then(|v| v.as_str()).map(str::to_owned),
+                hibernated: true,
+            })
+        })
+        .collect()
+}
+
+/// Every pid below `pid`, itself included, from `(pid, ppid)` pairs.
+fn descendants(parents: &std::collections::HashMap<u32, u32>, pid: u32) -> Vec<u32> {
+    let mut kids: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+    for (&p, &pp) in parents {
+        kids.entry(pp).or_default().push(p);
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![pid];
+    while let Some(p) = stack.pop() {
+        if out.contains(&p) || out.len() > parents.len() {
+            continue;
+        }
+        out.push(p);
+        if let Some(k) = kids.get(&p) {
+            stack.extend(k);
+        }
+    }
+    out
 }
 
 /// Sessions `rmux-agent` is holding on the host, with what they are consuming.
@@ -382,15 +433,16 @@ pub async fn agent_sessions(target: &dyn Target, program: &str) -> anyhow::Resul
     // `readlink` on another user's process fails silently, which is the right
     // outcome: their directory is not ours to report.
     let line = format!(
-        "{} list 2>/dev/null || true; echo __PS__; ps -eo pid=,rss=,pcpu= 2>/dev/null || true; \
+        "{} list 2>/dev/null || true; echo __PS__; ps -eo pid=,ppid=,rss=,pcpu= 2>/dev/null || true; \
          echo __CWD__; for d in /proc/[0-9]*; do \
          printf '%s\\t%s\\n' \"${{d##*/}}\" \"$(readlink \"$d/cwd\" 2>/dev/null)\"; \
-         done 2>/dev/null || true",
+         done 2>/dev/null || true; echo __HIB__; cat \"$HOME/.rmux/hibernated.json\" 2>/dev/null || true",
         shell_quote(program)
     );
     let out = target.exec(&CommandSpec::login_shell().arg("-c").arg(line)).await?;
     let (listing, rest) = out.stdout.split_once("__PS__").unwrap_or((out.stdout.as_str(), ""));
-    let (ps, cwds) = rest.split_once("__CWD__").unwrap_or((rest, ""));
+    let (ps, rest) = rest.split_once("__CWD__").unwrap_or((rest, ""));
+    let (cwds, hibernated) = rest.split_once("__HIB__").unwrap_or((rest, ""));
 
     // pid → working directory, for the sessions we are about to describe.
     let mut where_ = std::collections::HashMap::new();
@@ -405,25 +457,47 @@ pub async fn agent_sessions(target: &dyn Target, program: &str) -> anyhow::Resul
         }
     }
 
-    // pid → (resident bytes, percent of one CPU)
-    let mut usage = std::collections::HashMap::new();
+    // pid → (resident bytes, percent of one CPU), and pid → parent. A
+    // session's figure is its whole **process tree**: an agent is Node plus
+    // the helpers, MCP servers, shells and test runners it started, and its
+    // own pid alone undercounts it badly.
+    let mut own = std::collections::HashMap::new();
+    let mut parents = std::collections::HashMap::new();
     for row in ps.lines() {
         let mut f = row.split_whitespace();
-        if let (Some(pid), Some(rss), Some(cpu)) = (f.next(), f.next(), f.next())
-            && let (Ok(pid), Ok(rss)) = (pid.parse::<u32>(), rss.parse::<u64>())
+        if let (Some(pid), Some(ppid), Some(rss), Some(cpu)) = (f.next(), f.next(), f.next(), f.next())
+            && let (Ok(pid), Ok(ppid), Ok(rss)) = (pid.parse::<u32>(), ppid.parse::<u32>(), rss.parse::<u64>())
         {
             // `ps` reports RSS in kilobytes; the UI is given bytes like every
             // other figure here, so one place decides the unit.
-            usage.insert(pid, (rss * 1024, cpu.parse::<f32>().unwrap_or(0.0)));
+            own.insert(pid, (rss * 1024, cpu.parse::<f32>().unwrap_or(0.0)));
+            parents.insert(pid, ppid);
         }
     }
+    let usage_of = |pid: u32| -> Option<(u64, f32)> {
+        own.get(&pid)?;
+        Some(
+            descendants(&parents, pid)
+                .iter()
+                .filter_map(|p| own.get(p))
+                .fold((0, 0.0), |(m, c), (pm, pc)| (m + pm, c + pc)),
+        )
+    };
 
     let mut sessions = Vec::new();
     for row in listing.lines().filter(|l| !l.trim().is_empty()) {
         let Some(parsed) = parse_agent_row(row) else { continue };
-        let (memory, cpu) = parsed.pid.and_then(|p| usage.get(&p)).copied().unzip();
+        let (memory, cpu) = parsed.pid.and_then(usage_of).unzip();
         let cwd = parsed.pid.and_then(|p| where_.get(&p)).cloned();
         sessions.push(AgentSession { memory, cpu, cwd, ..parsed });
+    }
+    // Hibernated ones are listed too, so every client can show and wake them —
+    // unless the name is running again (a live name always wins).
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for h in hibernated_rows(hibernated, now) {
+        if !sessions.iter().any(|s| s.name == h.name) {
+            sessions.push(h);
+        }
     }
     Ok(sessions)
 }
@@ -440,10 +514,102 @@ pub async fn host_sessions(
     agent_sessions(t.as_ref(), &installed.program).await.map_err(|e| e.to_string())
 }
 
+/// Run one `rmux-agent` orchestration verb on a target and parse its JSON.
+///
+/// These are the same commands an agent runs inside a session, so the app and
+/// the agents can never disagree about what a role is. The error the agent
+/// prints (`{"error":{"message"}}`) is passed through as the message.
+pub(crate) async fn agent_json(
+    ctx: &crate::ctx::Ctx,
+    target: &TargetRef,
+    args: &[&str],
+    stdin: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let t = resolved(target).await?;
+    let installed = crate::agent::ensure_agent(ctx, t.as_ref()).await?;
+    let spec = CommandSpec::new(&installed.program).args(args.iter().copied()).tty(rmux_transport::Tty::None);
+    let out = match stdin {
+        Some(text) => t.exec_with_input(&spec, text.as_bytes()).await,
+        None => t.exec(&spec).await,
+    }
+    .map_err(|e| e.to_string())?;
+    if out.status != 0 {
+        let why = serde_json::from_str::<serde_json::Value>(out.stderr.trim())
+            .ok()
+            .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| out.stderr.trim().to_owned());
+        return Err(if why.is_empty() { format!("the agent exited {}", out.status) } else { why });
+    }
+    serde_json::from_str(out.stdout.trim()).map_err(|e| format!("unreadable answer from the agent: {e}"))
+}
+
+/// What a role adds to its agent's launch line, read fresh from the role file
+/// on the host (`rmux roles args`). Roles are created and started by coding
+/// agents through the CLI; the app only needs this so that restarting a role's
+/// session from the UI — to apply a changed model profile — keeps the role.
+pub(crate) struct RoleLaunch {
+    pub args: Vec<String>,
+    pub model: Option<String>,
+}
+
+pub(crate) async fn role_launch(
+    ctx: &crate::ctx::Ctx,
+    target: &TargetRef,
+    role: &str,
+    cwd: Option<&str>,
+    agent: &str,
+) -> Result<RoleLaunch, String> {
+    let cwd = cwd.ok_or_else(|| format!("role {role} needs the session's folder to find its file"))?;
+    let v = agent_json(ctx, target, &["roles", "args", role, "--cwd", cwd], None)
+        .await
+        .map_err(|e| format!("role {role}: {e}"))?;
+    if v["agent"].as_str() != Some(agent) {
+        return Err(format!(
+            "role {role} now runs on {}, not {agent} — start it again with `rmux spawn --role {role}`",
+            v["agent"].as_str().unwrap_or("?")
+        ));
+    }
+    let args = v["args"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+    Ok(RoleLaunch { args, model: v["model"].as_str().map(str::to_owned) })
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetArgs {
     pub target: TargetRef,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionOpArgs {
+    pub target: TargetRef,
+    pub session: String,
+    /// Hibernate even with a client attached — the app, for its own pane.
+    #[serde(default)]
+    pub force: bool,
+    /// `manual` or `restart`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HibernateAutoArgs {
+    pub target: TargetRef,
+    /// `None` turns auto-hibernation off.
+    #[serde(default)]
+    pub after_hours: Option<u32>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HibernateNeverArgs {
+    pub target: TargetRef,
+    pub session: String,
+    pub never: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -463,11 +629,66 @@ pub fn register(r: &mut crate::registry::Registry) {
     r.add("host_sessions", Web::Yes, |call: Call, a: TargetArgs| async move {
         host_sessions(call.ctx(), a.target).await
     });
+    // Hibernation and the server overview — the agent's own CLI on the host
+    // (`rmux overview`, `rmux hibernate`, `rmux wake`), so the app, the phone
+    // and an agent in a session all do exactly the same thing.
+    r.add("host_overview", Web::Yes, |call: Call, a: TargetArgs| async move {
+        agent_json(call.ctx(), &a.target, &["overview", "--json"], None).await
+    });
+    r.add("session_hibernate", Web::Yes, |call: Call, a: SessionOpArgs| async move {
+        let reason = a.reason.as_deref().filter(|r| matches!(*r, "manual" | "restart")).unwrap_or("manual");
+        let mut args = vec!["hibernate", a.session.as_str(), "--reason", reason];
+        if a.force {
+            args.push("--force");
+        }
+        agent_json(call.ctx(), &a.target, &args, None).await
+    });
+    r.add("host_hibernated", Web::Yes, |call: Call, a: TargetArgs| async move {
+        agent_json(call.ctx(), &a.target, &["hibernate", "list"], None).await
+    });
+    r.add("session_wake", Web::Yes, |call: Call, a: SessionOpArgs| async move {
+        agent_json(call.ctx(), &a.target, &["wake", a.session.as_str()], None).await
+    });
+    r.add("hibernate_auto", Web::Yes, |call: Call, a: HibernateAutoArgs| async move {
+        let hours = a.after_hours.map(|h| h.to_string());
+        let args: Vec<&str> = match &hours {
+            Some(h) => vec!["hibernate", "auto", "--after", h.as_str()],
+            None => vec!["hibernate", "auto", "--off"],
+        };
+        agent_json(call.ctx(), &a.target, &args, None).await
+    });
+    r.add("hibernate_never", Web::Yes, |call: Call, a: HibernateNeverArgs| async move {
+        let mut args = vec!["hibernate", "never", a.session.as_str()];
+        if !a.never {
+            args.push("--off");
+        }
+        agent_json(call.ctx(), &a.target, &args, None).await
+    });
 }
 
 #[cfg(test)]
 mod real_output {
     use super::*;
+
+    #[test]
+    fn hibernated_sessions_are_listed_without_a_process() {
+        let json = r#"[{"name":"claude-a","kind":"claude","cwd":"/srv/a","command":"claude","conversation":"c","hibernatedAt":1000,"reason":"auto"}, {"bad":1}]"#;
+        let rows = hibernated_rows(json, 4600);
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert!(r.hibernated && r.pid.is_none() && !r.attached);
+        assert_eq!((r.name.as_str(), r.age_seconds, r.cwd.as_deref()), ("claude-a", 3600, Some("/srv/a")));
+        assert!(hibernated_rows("", 0).is_empty());
+        assert!(hibernated_rows("not json", 0).is_empty());
+    }
+
+    #[test]
+    fn a_session_s_memory_is_its_whole_tree() {
+        let parents: std::collections::HashMap<u32, u32> = [(10, 1), (11, 10), (12, 11), (20, 1)].into_iter().collect();
+        let mut d = descendants(&parents, 10);
+        d.sort();
+        assert_eq!(d, [10, 11, 12]);
+    }
 
     /// The exact shape a live host produced — tabs, trailing empty field,
     /// mixed units and all — with the names and images replaced.

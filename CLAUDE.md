@@ -210,7 +210,7 @@ sessions in it.
 - **A dialog needs its own `max-h` and `overflow-y-auto` too.** Capping the list
   is not enough when headers, controls and a long path can exceed a short window
   on their own.
-- Existing ceilings: the transcript, SENT, the Jira picker, today's list, the
+- Existing ceilings: the transcript, SENT, today's list, the
   task list, the host-wide resume list, the connect dialog's `~/.ssh/config` host list, and the running-sessions picker — a host
   routinely holds more than fits, because every rebuilt agent leaves its
   predecessor's daemon running and `list` unions them all. Anything added beside
@@ -479,7 +479,7 @@ submitted.
 
 Since November 2026 rmux deliberately adopts the model and look of herdr (github.com/herdrdev/herdr,
 Apache-2.0), keeping everything rmux has that herdr lacks (glass, the instruments rail, files,
-Host panel, Jira, Progress, mosh, the web build). The decision is the operator's and it
+Host panel, Progress, mosh, the web build). The decision is the operator's and it
 **supersedes SIGNAL ROOM as the visual direction**; SIGNAL ROOM remains a selectable theme.
 
 - **Project (herdr's "workspace") → tabs → a binary split tree of panes**
@@ -541,6 +541,47 @@ See `docs/cli.md` and `docs/orchestration.md`.
   (`servers_sync`, no secrets). Hosts go to `ssh` verbatim with the rmux key offered — and the
   key chosen for the server, by *path* (`identity`), when one was; the far side resolves its own
   `$HOME`; older agents are handled through their plain `list`.
+
+## Hibernation, RESTART and the server overview
+
+Coding agents hold hundreds of MB to several GB each for as long as they live, and a
+dev box collects sessions for projects nobody is touching. `crates/rmux-agent/src/hibernate.rs`.
+
+- **Hibernate = end the agent's process, keep the conversation.** The record
+  (`~/.rmux/hibernated.json`, `0600`: name, kind, cwd, launch line, conversation id,
+  binding *names*) is written **before** the kill; a failed kill drops it, and a live
+  name always wins over a record. Agents only — a shell's state cannot be resumed, so a
+  terminal is refused, not silently replaced. No conversation found → refused, because
+  ending it would lose work that cannot come back.
+- **Waking is creating the name again.** `daemon::open_slot` takes the record for an
+  unknown name and starts the agent resumed (`fallback::resume_for`: `claude --resume`,
+  `codex resume`, `pi --session-id`), using the *client's* line when it brought one of
+  that kind (so the app's current rendering/permissions/role apply) and the recorded line
+  otherwise. Nothing that attaches needs to know hibernation exists, and the session
+  comes back on the newest agent build. A recorded profile this daemon was never sent is
+  **refused**, not dropped — waking on another provider is the silent switch.
+  `resume_line` keeps a role's flags (`--tools`, `--append-system-prompt-file`, …) in
+  order; it used to keep only five flags, which would have resumed a role as a generalist.
+- **RESTART is hibernate-then-wake, never RELOAD.** RELOAD reattaches and changes nothing.
+  RESTART ends the process and the pane starts again (keyed by `SessionV3.wakes`) with
+  its own line, so a changed profile, a role edit, fullscreen for an old inline child, or
+  a fix in a newer agent all reach a running conversation.
+- **Hibernated sessions still exist** for everything that prunes by liveness —
+  `children.json` and `aliases.json` keep them — or the app would close the pane as
+  ended and the name would be lost. `list --json` reports them `status: "hibernated"`,
+  `host_sessions` lists them with `hibernated: true`.
+- **Auto-hibernation runs in the daemon** (every 5 min, `hibernate::due`, pure and
+  tested): Claude and pi only (they publish an authoritative status), status `idle` for
+  the configured hours, no client attached, not on the never list. Off by default;
+  `~/.rmux/hibernate.json`. Codex publishes no status, so it is never auto-hibernated —
+  a guess is not a measurement.
+- **The UI never wakes on mount.** A hibernated pane shows WAKE: it may be on screen in a
+  grid or a warm tab, and waking everything visible undoes hibernation. Opening the
+  session (`activate`) or clicking the pane wakes it. `hibernate-watch.ts` mirrors the
+  host's list once a minute.
+- **Memory is the process tree** (`ps -eo pid,ppid,rss,pcpu`, Linux and macOS), not the
+  session pid: an agent is Node plus helpers, MCP servers and the test runners it started.
+  HOST › OVERVIEW is `rmux overview --json`; the app, the phone and an agent see the same.
 
 ## Design system
 
@@ -763,39 +804,6 @@ something plausible cannot be told apart from one that measured it.
   into a continuous run and puts lunch next to midnight.
 - **A goal of zero means "not tracking this"**, rather than a second switch beside every
   field. Nobody holds a target of zero tasks, so the value carries its own off state.
-
-## Jira — what rmux may say about someone else's system
-
-`ui/src/lib/jira-focus.ts` stores **selections only** — issue keys. Status, summary and
-category are read back from the board every time, never cached, because they are edited by
-other people in another system all day; a cached status is a claim rmux is not in a position
-to make.
-
-- **Done is Jira's `statusCategory`, never a status name.** "Shipped", "Closed" and "Ready
-  for QA" are all real done-column names, and a status *called* "Done" in an unfinished
-  category is a real configuration too. Names are per-project and renameable, so a bar built
-  on them is right on the board it was written against and quietly wrong everywhere else.
-  Both directions are pinned in `ui/jira-focus-check.ts`.
-- **Two stores, because they are two different facts.** Which ticket a *session* is on has no
-  date and must survive the night — it is a property of the work, like the model profile.
-  What you meant to finish *today* must expire, or Tuesday's list shown on Friday makes the
-  progress bar meaningless. Folding them together gets one of the two wrong whichever way you
-  fold.
-- **Transitions are asked for, never assumed.** The buttons are literally what
-  `/transitions` returned for that issue at that moment. A hard-coded To Do → In Progress →
-  Done produces controls that fail on any board with a customised workflow, which is most of
-  them.
-- **Finishing a ticket prompts in place, not in a modal.** A dialog appearing over the
-  workbench takes the keystrokes of whoever is typing in a terminal. The panel opens inside
-  the widget, where the change happened, and waits. It fires on the *observed* transition to
-  done — so a ticket somebody else closed in Jira prompts here too, which is the case the
-  operator is least likely to notice unaided — and never merely because the app opened on a
-  session already pointed at a finished ticket.
-- **rmux cannot create an issue, and does not pretend to.** The server exposes
-  `POST /agency/missions/:key/transitions` and `/comment` and nothing that creates; adding one
-  means a new route in `server/` *and* a deploy. So the picker offers Jira's own create screen
-  in the real browser instead of a button that would fail — never show a control that cannot
-  work.
 
 ## Closing a view is not ending the work
 
@@ -1800,87 +1808,6 @@ TUI. Three things it must keep doing:
 - **Slash-command plumbing is not the user talking.** `<command-name>`, `<local-command-*>`,
   caveat banners and system reminders are recorded as user messages and dominate the tail of
   a long session. They are demoted to `system` and hidden by default, not dropped.
-
-## The Cowork server
-
-**The server lives here, under `server/`.** It was copied in from `redstone-cowork`, which is
-now **reference only** — an old project we read for design and feature history. Never modify
-it, never commit to it, never push to it. Anything the server needs to do is changed in
-`server/` and deployed from here.
-
-**Nothing sensitive comes across.** The copy is filtered: no `.env` of any kind (including
-`.env.example`), no keys, no credentials. The only credential-shaped strings in `server/` are
-`${POSTGRES_PASSWORD}`-style placeholders in `docker-compose.yml`. Re-check before any push —
-this repository has been pushed to a public remote at least once.
-
-**Which server, and where it runs, is deployment detail and is deliberately not recorded in
-this repository.** It belongs in `CLAUDE.local.md`, which is git-ignored. Nothing in the code
-may hard-code a hostname either — the live tests read `RMUX_LIVE_SERVER`, and the app asks the
-operator. A repo that names its own deployment leaks it to everyone the repo is ever shared
-with, and this one is meant to be shareable.
-
-`GET /auth/config` reports what a server offers, and rmux asks it *before* offering any
-sign-in method — which Jira, whether accounts exist, the org name are all that server's
-configuration, not ours.
-
-**Jira sign-in is the desktop OAuth flow**, not a password form:
-`POST /auth/jira/start` (empty body — sending `redirectTo` switches the server into its *web*
-flow, where the callback redirects instead of leaving an outcome to drain) → open `authUrl` in
-the operator's **real browser** → poll `GET /auth/jira/poll?state=…`. The server **drains** the
-outcome on read, so a successful poll must be acted on immediately and never retried.
-
-## The app lock — PIN and face
-
-Off by default. It appears only when a **sealed** session is stored, and that is the one
-screen allowed to gate the workbench, because the operator asked for it.
-
-- **The PIN is the lock, not a check.** `rmux-cowork/src/lock.rs` seals `StoredCredentials`
-  with XChaCha20-Poly1305 under an argon2id key (64 MiB, t=3). Unlocking *is* decryption, so
-  there is no comparison to bypass and a wrong PIN yields nothing. A boolean flag plus a
-  screen would leave the token readable in the keychain — that is theatre, and it was the
-  previous app's design.
-- **The server's `POST /accounts/me/pin/verify` is deliberately unused.** Measured: it
-  answers `{ok:false}` rather than 401, has no rate limiting and writes no audit row. It
-  trusts the client to enforce the outcome, which is fine for an advisory check and useless
-  as a lock. Checking locally also means the lock works with no network — which matters,
-  since nothing the workbench does needs the server.
-- **The derived key is held for the run** (`AuthStore::vault_key`). The token is rewritten
-  while the app runs (SSO refresh rotates it), and without the key the only options would be
-  re-prompting mid-session or writing it back unsealed. **Every save goes through
-  `AuthStore::persist`** — a direct `credentials::save` from a command would silently
-  un-seal the vault.
-- **Face cannot decrypt anything**, because a biometric cannot derive a key. So face unlock
-  calls `POST /auth/face/login` instead, which mints a *fresh* session from a match plus this
-  machine's `rcwd_` device secret. That needs the network, so the PIN stays the offline path.
-- **Face is never the security floor.** There is no liveness check anywhere in this stack and
-  the server accepts any well-formed 128-float array, so a photograph passes — the org's own
-  admin tool enrols from still JPEGs, which proves it. It is a convenience over typing.
-- **The device secret never reaches the webview.** It is a bearer credential: it plus any
-  matching descriptor mints a session. The UI hands *up* a descriptor and gets back an
-  account. `sign_out` clears it too, or a "signed-out" machine could still mint sessions.
-- **Don't re-enrol a face that already exists.** `POST /accounts/me/face/enroll` *appends* a
-  sample; enrolling per machine grows the set every future login is matched against, which
-  loosens the match. Use `device/trust` when `hasFace` is already true.
-- The server 500s on a malformed descriptor rather than validating it, so `check_descriptor`
-  rejects wrong lengths and non-finite floats client-side. NaN is the dangerous one: it makes
-  the server's euclidean distance NaN, and `NaN > threshold` is false — it would *pass*.
-- **Face models are downloaded, not bundled** (`src-tauri/src/face_models.rs`): 6.7 MB, on
-  first use only, with **pinned SHA-256s** — they are fetched from a CDN and fed to a model
-  runtime, so a mismatch is refused rather than cached. The webview cannot fetch them itself;
-  `connect-src` is this origin plus IPC, hence the asset protocol and the Rust-side download.
-  `@vladmandic/face-api@1.7.15` is not a free choice — a descriptor only compares to the
-  enrolled ones if it came from the same weights.
-- **The camera needs a real `.app`.** `src-tauri/Info.plist` carries
-  `NSCameraUsageDescription`; macOS refuses the camera outright without it, and a bare
-  `./target/release/rmux` has no Info.plist. PIN unlock works either way.
-- Reading the keychain from a **fresh test binary** raises a macOS authorisation dialog and
-  blocks forever with no output. `tests/live_lock.rs` takes the token from an env var for
-  exactly this reason.
-
-**Signing in is optional and must stay that way.** Terminals, files and Claude are a direct SSH
-connection that never touches this server, so there is no login gate — the app opens straight
-into the workbench and sign-in is a footer button. Restoring a stored session runs *beside* the
-app, never in front of it, so an unreachable server delays a footer label and nothing else.
 
 ## A crash must say why it crashed
 

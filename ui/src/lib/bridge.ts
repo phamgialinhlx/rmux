@@ -507,3 +507,27 @@ export async function seedWebStorage(timeoutMs: number = SEED_TIMEOUT_MS): Promi
     clearTimeout(timer);
   }
 }
+
+/**
+ * `GET` a JSON document from rmux-web (web only), authenticated exactly as
+ * `/api/seed` and every invoke are: the bearer token when there is one, and
+ * otherwise the same-origin cookie Cloudflare Access sets. Resolves `null` on a
+ * 404 — "nothing there yet" is an answer, not a failure — and throws on any
+ * other non-OK status. The phone reads the desktop's pushed workspace this way
+ * (`/api/sync`, `mobile-sync.ts`).
+ */
+export async function webGetJson<T>(path: string, timeoutMs = 5_000): Promise<T | null> {
+  if (!isWeb()) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(path, { headers, cache: "no-store", signal: controller.signal });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -903,7 +903,7 @@ async fn new_local(
     }
 
     let line = match kind {
-        Kind::Claude => Some(bridge::launch_line_for(Agent::Claude, None, None, &[])),
+        Kind::Claude => Some(orchestrate::desktop_claude_line(None, &[])),
         Kind::Pi => Some(bridge::launch_line_for(Agent::Pi, None, name.as_deref(), &[])),
         Kind::Codex => Some(rmux_claude_core::codex::launch_line(&Default::default(), None)),
         Kind::Terminal => None,
@@ -944,6 +944,7 @@ async fn new_local(
             created_at: now_ms(),
             profile: binding.as_ref().map(|b| b.set.clone()),
             chain: binding.as_ref().and_then(|b| b.chain.as_ref()).map(|c| c.id.clone()),
+            role: None,
         },
         &live,
     )?;

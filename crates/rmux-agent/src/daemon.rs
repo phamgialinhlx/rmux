@@ -340,6 +340,30 @@ fn with_launch_line(mut hello: Hello, line: String) -> Hello {
 }
 
 /// Spawn the process for `hello`. The caller holds the lock.
+/// The path Claude Code keys folder-trust by for a session started in `dir`: the
+/// git repo root when `dir` is inside a repository, otherwise `dir` itself. Claude
+/// records trust against the repo root, so pre-accepting it for a subdirectory
+/// would leave the real check (against the root) still prompting. A `git` that is
+/// missing or fails — `dir` is not a repo, no git on PATH — falls back to `dir`,
+/// which is exactly what Claude keys by outside a repository.
+fn trust_root(dir: &str) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output();
+    if let Ok(out) = out
+        && out.status.success()
+        && let Ok(root) = String::from_utf8(out.stdout)
+    {
+        let root = root.trim();
+        if !root.is_empty() {
+            return root.to_owned();
+        }
+    }
+    dir.to_owned()
+}
+
 fn spawn_terminal(
     g: &Sessions,
     hello: &Hello,
@@ -356,11 +380,36 @@ fn spawn_terminal(
         tracing::debug!(error = %e, "could not write the rmux shim");
     }
     let first_word = hello.login_command.as_deref().and_then(session_env::first_command_word);
-    if first_word == Some("claude")
+    // Claude, Codex and pi each get the skill where they read skills, so any
+    // harness rmux runs can spawn and coordinate (and pick roles) the same way.
+    if let Some(harness @ ("claude" | "codex" | "pi")) = first_word
         && let Some(home) = dirs::home_dir().and_then(|h| h.to_str().map(str::to_owned))
-        && let Err(e) = rmux_claude_core::skill::install_claude_skill(&home)
     {
-        tracing::debug!(error = %e, "could not install the rmux skill for Claude");
+        if let Err(e) = rmux_claude_core::skill::install_for(harness, &home) {
+            tracing::debug!(error = %e, harness, "could not install the rmux skill");
+        }
+        // Claude only: reconcile `~/.claude/settings.json` so orchestration runs
+        // without permission prompts and telemetry/attribution are off — the
+        // "Puppet on connect" defaults. Codex and pi keep their own config and
+        // are untouched. Best-effort, like the skill above.
+        if harness == "claude"
+            && let Err(e) = rmux_claude_core::claude_settings::reconcile(&home)
+        {
+            tracing::debug!(error = %e, "could not reconcile Claude settings");
+        }
+        // Claude only: pre-accept the folder-trust dialog for this session's own
+        // directory, so a spawned child is not blocked on "trust this folder" with
+        // nobody to answer. Trust is keyed by the git repo root (or the folder
+        // itself outside a repo), so resolve that first. Best-effort — a child
+        // without the entry just sees the prompt, as before.
+        if harness == "claude"
+            && let Some(dir) = hello.cwd.as_deref()
+        {
+            let project = trust_root(dir);
+            if let Err(e) = rmux_claude_core::claude_settings::reconcile_trust(&home, &project) {
+                tracing::debug!(error = %e, project, "could not pre-accept folder trust");
+            }
+        }
     }
 
     let mut spec = match (&hello.program, &hello.login_command) {
@@ -773,7 +822,58 @@ fn open_slot(
         guard.by_name.remove(&hello.session);
     }
 
-    let terminal = spawn_terminal(&guard, hello, binding.as_ref(), size)?;
+    // **Waking a hibernated session.** Creating a name that was hibernated
+    // starts its agent resumed on the recorded conversation — with the client's
+    // own line when it brought one of that kind (the app's current rendering,
+    // permissions and role), else the line it was hibernated with. Whoever
+    // opens it, it comes back the same way; see `hibernate`.
+    let woken = crate::hibernate::take(&hello.session);
+    let rewritten;
+    let (hello, binding) = match &woken {
+        None => (hello, binding),
+        Some(record) => {
+            let mut h = hello.clone();
+            if let Some(line) = crate::hibernate::wake_line(record, h.login_command.as_deref()) {
+                h.login_command = Some(line);
+                h.program = None;
+                h.args.clear();
+            }
+            if h.cwd.is_none() {
+                h.cwd = record.cwd.clone();
+            }
+            // Its own credential set, when the client did not bind one. A set
+            // this daemon was never sent is refused rather than dropped: waking
+            // a conversation on a different provider than it slept on is the
+            // silent switch the profile design forbids.
+            let binding = match (binding, &record.binding) {
+                (Some(b), _) => Some(b),
+                (None, Some(b)) if b.set == rmux_claude_core::env_kind::NO_PROFILE => Some(b.clone()),
+                (None, Some(b)) if guard.named.contains_key(&(b.kind.clone(), b.set.clone())) => Some(b.clone()),
+                (None, Some(b)) => {
+                    let set = b.set.clone();
+                    crate::hibernate::restore(record.clone());
+                    return Err(format!(
+                        "{} was hibernated on model profile {set}, which this host has not been sent since rmux-agent \
+                         restarted — open rmux (desktop or web) so it sends your profiles, then open it again",
+                        hello.session
+                    ));
+                }
+                (None, None) => None,
+            };
+            rewritten = h;
+            (&rewritten, binding)
+        }
+    };
+
+    let terminal = match spawn_terminal(&guard, hello, binding.as_ref(), size) {
+        Ok(t) => t,
+        Err(e) => {
+            if let Some(record) = woken {
+                crate::hibernate::restore(record);
+            }
+            return Err(e);
+        }
+    };
     let slot = TermSlot::new(terminal);
     guard.by_name.insert(
         hello.session.clone(),
@@ -819,14 +919,25 @@ fn binding_report(sessions: &Arc<Mutex<Sessions>>, session: &str) -> BindingRepo
 /// How often chained sessions are checked for a limit.
 const MONITOR_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Auto-hibernation is checked every 100 monitor ticks — five minutes. Its unit
+/// is hours, so checking more often buys nothing.
+const AUTO_HIBERNATE_EVERY_TICKS: u64 = 100;
+
 /// Watch every chained Claude session for a usage limit, for the life of the
 /// daemon. On the host, so a chain keeps working with the app closed.
 async fn monitor(sessions: Arc<Mutex<Sessions>>) {
     let mut tick = tokio::time::interval(MONITOR_EVERY);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut n: u64 = 0;
     loop {
         tick.tick().await;
         check_chains(&sessions).await;
+        // Auto-hibernation, every five minutes, beside the request loop rather
+        // than in it: it talks to every daemon, including this one.
+        n += 1;
+        if n.is_multiple_of(AUTO_HIBERNATE_EVERY_TICKS) {
+            tokio::spawn(crate::hibernate::auto_tick());
+        }
     }
 }
 

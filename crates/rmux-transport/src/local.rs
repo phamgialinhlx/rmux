@@ -104,6 +104,16 @@ impl Target for LocalTarget {
         }
     }
 
+    /// No `-l -i` locally: this process already adopted the login PATH at
+    /// startup (`userpath::adopt_login_path`), so a one-shot helper finds `git`
+    /// without sourcing the interactive profile — and its `conda`/`nvm` init,
+    /// which per sidebar poll is what made the machine crawl. A plain
+    /// non-interactive `$SHELL -c` is all a short script needs. See
+    /// [`Target::helper_shell`].
+    fn helper_shell(&self) -> CommandSpec {
+        CommandSpec::new("$SHELL")
+    }
+
     fn build_command(&self, spec: &CommandSpec) -> anyhow::Result<ResolvedCommand> {
         // `$SHELL` is a portable request for "the login shell", not a literal
         // program name — resolve it here since there is no remote shell to expand it.
@@ -205,6 +215,19 @@ mod tests {
     /// so this passes with or without the fix. The app is a GUI process and has
     /// no such `PATH`. Measured: `sh` is on `PATH` in Git Bash and absent in
     /// PowerShell, which is why the bug reached users while the suite was green.
+    #[test]
+    fn the_local_helper_shell_is_not_interactive() {
+        // The whole point of the fix: a local git poll must not spawn `-l -i`,
+        // which sources `.zshrc` and runs conda/nvm init on every poll. The
+        // helper carries no `-l`/`-i`; `run()` adds only `-c <line>`.
+        let spec = LocalTarget::new().helper_shell();
+        assert!(
+            !spec.args.iter().any(|a| a == "-l" || a == "-i"),
+            "local helper shell must be non-interactive: {:?}",
+            spec.args
+        );
+    }
+
     #[tokio::test]
     async fn a_posix_script_runs_through_a_bare_sh() {
         if cfg!(windows)

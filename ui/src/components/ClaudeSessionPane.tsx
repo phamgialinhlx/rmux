@@ -1,3 +1,4 @@
+import { SessionPowerButton } from "./SessionPower";
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkspace } from "../lib/workspace";
@@ -5,7 +6,6 @@ import { VIEW_EVENT } from "../lib/shortcuts";
 import { reattachName, type SessionV3 } from "../lib/workspace-model";
 import { ClaudePanel } from "./ClaudePanel";
 import { TranscriptView } from "./TranscriptView";
-import { JiraPanel } from "./JiraPanel";
 import { FilesPane } from "./FilesPane";
 import { GitPane } from "./GitPane";
 import { TerminalView } from "./Terminal";
@@ -26,7 +26,6 @@ import {
   BackView,
   TRANSCRIPT_PATH,
   FOLDER_PATH,
-  BOARD_PATH,
   SPLIT_PATH,
   GIT_PATH,
   GEAR_PATH,
@@ -34,19 +33,19 @@ import {
 import { effectiveLowLatency } from "../lib/transport-default";
 
 /**
- * A Claude session pane: the live TUI is the pane. **Transcript** and **Jira**
- * are not sibling tabs stacked above it — that cost a second header row. They
- * are icons on Claude's own status line (the "bottom line"), and opening one
- * swaps the body to a view with a `←` back to the conversation (ADR-002 — they
- * ride next to the conversation they belong to, not as their own grid panes).
+ * A Claude session pane: the live TUI is the pane. **Transcript** is not a
+ * sibling tab stacked above it — that cost a second header row. It is an icon on
+ * Claude's own status line (the "bottom line"), and opening it swaps the body to
+ * a view with a `←` back to the conversation (ADR-002 — it rides next to the
+ * conversation it belongs to, not as its own grid pane).
  *
  * The Claude TUI stays **mounted** across the switch (hidden with `display`),
  * because unmounting it would tear down xterm and reattach on every glance at
- * the transcript — losing scrollback and costing a replay. Transcript and Jira
- * mount on demand and unmount when hidden, so their polling stops when they are
+ * the transcript — losing scrollback and costing a replay. The transcript
+ * mounts on demand and unmounts when hidden, so its polling stops when it is
  * not on screen (the "a widget switched off must not run" rule).
  */
-type View = "claude" | "transcript" | "jira" | "files" | "git" | "settings";
+type View = "claude" | "transcript" | "files" | "git" | "settings";
 
 export function ClaudeSessionPane({ session }: { session: SessionV3 }) {
   const target = useWorkspace((s) => s.targetOf(session.id));
@@ -110,15 +109,12 @@ export function ClaudeSessionPane({ session }: { session: SessionV3 }) {
     return () => window.removeEventListener(VIEW_EVENT, onView);
   }, [session.id]);
 
-  const hasJira = !!session.jiraProject;
   // A view whose target no longer applies falls back to Claude.
   const active: View =
-    (view === "jira" && !hasJira) || ((view === "files" || view === "git") && !project)
-      ? "claude"
-      : view;
+    (view === "files" || view === "git") && !project ? "claude" : view;
 
-  // Entry points living on Claude's status line: transcript, this project's
-  // files, and Jira. Each opens a sub-view with a `←` back to the conversation.
+  // Entry points living on Claude's status line: transcript and this project's
+  // files. Each opens a sub-view with a `←` back to the conversation.
   const headerActions = (
     <>
       <IconButton label="Open the transcript" onClick={() => setView("transcript")}>
@@ -144,11 +140,7 @@ export function ClaudeSessionPane({ session }: { session: SessionV3 }) {
           <Icon d={GIT_PATH} />
         </IconButton>
       )}
-      {hasJira && (
-        <IconButton label={`Jira · ${session.jiraProject}`} onClick={() => setView("jira")}>
-          <Icon d={BOARD_PATH} />
-        </IconButton>
-      )}
+      <SessionPowerButton session={session} />
       <IconButton label="Session settings" onClick={() => setView("settings")}>
         <Icon d={GEAR_PATH} />
       </IconButton>
@@ -184,6 +176,7 @@ export function ClaudeSessionPane({ session }: { session: SessionV3 }) {
             fullscreen={session.fullscreen}
             skipPermissions={session.skipPermissions}
             modelProfile={session.modelProfile}
+            role={session.role}
             activeProfile={session.activeProfile}
             lowLatency={effectiveLowLatency(session)}
             headerActions={headerActions}
@@ -217,12 +210,6 @@ export function ClaudeSessionPane({ session }: { session: SessionV3 }) {
         {active === "settings" && (
           <BackView label="SETTINGS" onBack={() => setView("claude")}>
             <SessionSettings sessionId={session.id} />
-          </BackView>
-        )}
-
-        {active === "jira" && hasJira && (
-          <BackView label={`JIRA · ${session.jiraProject}`} onBack={() => setView("claude")}>
-            <JiraPanel project={session.jiraProject!} />
           </BackView>
         )}
       </div>

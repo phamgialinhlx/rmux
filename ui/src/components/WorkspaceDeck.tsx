@@ -36,6 +36,7 @@ import { BackView, GEAR_PATH, Icon, IconButton, RELOAD_PATH } from "./SessionPan
 import { TabBar } from "./TabBar";
 import { ConfirmClose } from "./ConfirmClose";
 import { useEndedChildren } from "../lib/children-watch";
+import { canHibernate, HibernatedPane, PausingPane } from "./SessionPower";
 import { requestClose } from "../lib/shortcuts";
 import { effectiveLowLatency } from "../lib/transport-default";
 import { currentSessionDrag, endSessionDrag, isSessionDrag, useSessionDrag } from "../lib/session-drag";
@@ -250,16 +251,15 @@ function PaneMissing({ what }: { what: string }) {
 }
 
 /**
- * A spawned child that the host no longer lists has ended there. Its pane is
- * **kept** — removing it would move the layout under the operator's hands, and
- * whatever it printed last may be the very thing they want to read — and this
- * strip says so and offers the close, through the usual confirmation.
+ * A spawned child that the host no longer lists has ended there. The pane
+ * closes by itself on the next poll that confirms it (`children-watch.ts`
+ * `closeEnded`); until then this strip says so and offers to close it now.
  */
 function ChildEnded({ name, onClose }: { name: string; onClose: () => void }) {
   return (
     <div className="child-ended" role="status">
       <span className="micro truncate" style={{ color: "var(--text-soft)" }}>
-        {name} ended on the host
+        {name} ended on the host · closing
       </span>
       <button type="button" className="chip" onClick={onClose} title="Close this pane (asks first)">
         close
@@ -273,6 +273,7 @@ function Pane({ pane, at }: { pane: PaneRef; at: { projectId: ProjectId; tabId: 
     pane.kind === "session" ? s.sessions.find((x) => x.id === pane.id) : undefined,
   );
   const ended = useEndedChildren();
+  const pausing = useWorkspace((s) => (pane.kind === "session" ? s.runtime[pane.id]?.pausing : undefined));
   if (pane.kind === "session") {
     if (!session) return <PaneMissing what="session" />;
     // One structure whether or not the strip shows: the strip occupies its own
@@ -282,7 +283,15 @@ function Pane({ pane, at }: { pane: PaneRef; at: { projectId: ProjectId; tabId: 
       <div className="flex h-full min-h-0 flex-col">
         {ended.has(session.id) && <ChildEnded name={session.name} onClose={() => requestClose(at)} />}
         <div className="min-h-0 flex-1">
-          <SessionPane session={session} />
+          {/* Keyed by `wakes`: a RESTART or a wake starts the pane afresh rather
+              than reattaching to a process that has gone. */}
+          {pausing ? (
+            <PausingPane what={pausing} />
+          ) : session.hibernated && canHibernate(session.kind) ? (
+            <HibernatedPane session={session} />
+          ) : (
+            <SessionPane key={session.wakes ?? 0} session={session} />
+          )}
         </div>
       </div>
     );

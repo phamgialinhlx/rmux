@@ -160,6 +160,44 @@ check("nothing that ends work was called", killed.length === 0);
       st4.layout.activeProject === before.layout.activeProject);
   check("adopt: the active session is unchanged", st4.activeSession === before.activeSession);
   check("adopt: normalize has nothing to repair", normalizeLayout(st4.layout, st4, mint as never) === st4.layout);
+
+  // A role child the host bound to its own profile keeps it, and its role, even
+  // though the parent runs on another — a restart must not move it back.
+  useWorkspace.setState({
+    sessions: useWorkspace.getState().sessions.map((x) => (x.id === parent.id ? { ...x, modelProfile: "p-parent" } : x)),
+  });
+  const roleKid = useWorkspace.getState().adoptChild(
+    S,
+    {
+      child: {
+        session: "claude-qa", parent: "claude-one", kind: "claude", cwd: "/home/u/a", name: "qa", createdAt: 0,
+        profile: "p-gemini", role: "qa",
+      },
+      kind: "claude",
+      parentId: parent.id,
+      projectId: a.id,
+      name: "qa",
+    },
+    16 / 9,
+    { w: 1200, h: 700 },
+  );
+  const qa = useWorkspace.getState().sessions.find((x) => x.id === roleKid);
+  check("adopt: a role child keeps its own profile", qa?.modelProfile === "p-gemini");
+  check("adopt: a role child keeps its role", qa?.role === "qa");
+  const plainKid = useWorkspace.getState().adoptChild(
+    S,
+    {
+      child: { session: "claude-plain", parent: "claude-one", kind: "claude", cwd: "/home/u/a", name: "plain", createdAt: 0, profile: "default" },
+      kind: "claude",
+      parentId: parent.id,
+      projectId: a.id,
+      name: "plain",
+    },
+    16 / 9,
+    { w: 1200, h: 700 },
+  );
+  const plain = useWorkspace.getState().sessions.find((x) => x.id === plainKid);
+  check("adopt: a child on the default set follows its parent's profile", plain?.modelProfile === "p-parent" && !plain?.role);
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nALL CHECKS PASSED");

@@ -9,9 +9,16 @@
 //! 1. **Answer with the digit, not the arrow keys.** Selecting by pressing Down N
 //!    times depends on where the highlight already is — and it moves on its own as
 //!    Claude redraws. Pressing `2` selects option 2 no matter what is highlighted.
-//! 2. **Send text and Enter as separate writes.** Appending `\r` to a paste makes
-//!    the TUI treat the whole thing as one bracketed chunk and swallow the
-//!    newline; the message then sits in the composer, typed but never sent.
+//! 2. **Send text and Enter as separate writes, and send multi-line as a real
+//!    bracketed paste.** Appending `\r` to the body makes the TUI treat the whole
+//!    thing as one chunk and swallow the newline; the message then sits in the
+//!    composer, typed but never sent. Worse, modern Claude Code (2.x) *burst-
+//!    detects* a fast multi-line write and collapses it into a `[Pasted text]`
+//!    block on its own, with a paste window that outlives the inter-write settle —
+//!    so a trailing `\r` is absorbed as one more pasted line rather than acting as
+//!    submit. The fix is to make the paste explicit: wrap the multi-line body in a
+//!    bracketed paste (`ESC[200~` … `ESC[201~`), so the end marker tells the TUI
+//!    the paste is over and the following `\r` is unambiguously "submit".
 
 /// Bytes to press one of Claude's numbered options.
 ///
@@ -36,50 +43,44 @@ pub fn send_message(text: &str) -> Vec<Vec<u8>> {
         return Vec::new();
     }
 
-    // Newlines inside the message would submit it early, so they become the
-    // shift+enter sequence Claude uses for a literal line break in the composer.
-    let body = text.replace('\n', "\\\r");
-
-    vec![body.into_bytes(), b"\r".to_vec()]
-}
-
-/// A message split into the writes needed to send it to **pi**.
-///
-/// Single-line is byte-identical to what already works over the bridge: the text,
-/// then Enter. Only multi-line differs, and it must — Claude's `\\\r` line-break
-/// escape (see `send_message`) is Claude's composer alone; pi renders the
-/// backslash literally and submits at the first `\r`, so a Claude-encoded
-/// multi-line message reaches pi mangled and cut off at line one.
-///
-/// The multi-line body is wrapped in a **bracketed paste** (`ESC[200~` … `ESC[201~`)
-/// with literal newlines, so pi's composer ingests every line verbatim as pasted
-/// content rather than acting on the embedded Enter. The trailing `\r` submits, as
-/// a separate write — the same two-write discipline (and `SUBMIT_SETTLE` gap) the
-/// caller already applies, so the paste is fully ingested before the return is read
-/// as "submit" instead of as more pasted content.
-///
-/// This does not depend on knowing pi's soft-newline chord, which is why it is the
-/// safe default — but it *does* assume pi honours bracketed paste, which nothing in
-/// this repo pins. It **must be live-verified** against a real `pi --tui-mode
-/// regular` session: if pi does not accept bracketed paste, the multi-line branch
-/// is where the real mechanism (a literal `\n`, or a pi-specific chord) belongs,
-/// and only observing real pi can decide it.
-pub fn send_message_pi(text: &str) -> Vec<Vec<u8>> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-
-    // Single-line: exactly what pi already accepts today. Kept byte-identical so
-    // the common case cannot regress.
+    // Single-line: type it, then submit. Byte-identical to what has always worked
+    // over the bridge, so the overwhelmingly common case cannot regress.
     if !text.contains('\n') {
         return vec![text.as_bytes().to_vec(), b"\r".to_vec()];
     }
 
+    // Multi-line: a real bracketed paste with the newlines left literal, then a
+    // separate `\r` to submit. This replaces the older `\n` → `\\\r` soft-newline
+    // escape: Claude Code 2.x collapses a fast multi-line burst into a
+    // `[Pasted text #N +k lines]` block on its own, and its paste window outlives
+    // `SUBMIT_SETTLE`, so the trailing `\r` was being swallowed as one more pasted
+    // line and the message sat in the composer unsent. A genuine bracketed paste
+    // carries an explicit end marker (`ESC[201~`); after it, the `\r` is submit no
+    // matter how long the paste took to render. Same mechanism `send_message_pi`
+    // uses, and the same one Claude Code accepts for a real terminal paste.
     let mut paste = Vec::new();
     paste.extend_from_slice(b"\x1b[200~");
     paste.extend_from_slice(text.as_bytes()); // literal newlines, unescaped
     paste.extend_from_slice(b"\x1b[201~");
     vec![paste, b"\r".to_vec()]
+}
+
+/// A message split into the writes needed to send it to **pi**.
+///
+/// Now identical to [`send_message`]: single-line is text-then-Enter, multi-line
+/// is a bracketed paste then Enter. The two diverged only while Claude used the
+/// `\n` → `\\\r` soft-newline escape — which pi rendered as a literal backslash
+/// and submitted at the first `\r`, cutting the message off at line one. Now that
+/// Claude also sends multi-line as a real bracketed paste (because 2.x collapses a
+/// fast multi-line burst into a paste block that eats the trailing `\r`), there is
+/// one encoding. The branch on the `pi-`/`claude-` name prefix in the bridge is
+/// kept so the two can diverge again if a future TUI needs it, but today both
+/// resolve here.
+///
+/// This assumes pi honours bracketed paste, which nothing in this repo pins, so it
+/// **must be live-verified** against a real `pi --tui-mode regular` session.
+pub fn send_message_pi(text: &str) -> Vec<Vec<u8>> {
+    send_message(text)
 }
 
 /// Bytes for one named key, as an orchestrating agent spells it.
@@ -191,14 +192,24 @@ mod tests {
     }
 
     #[test]
-    fn embedded_newlines_do_not_submit_early() {
-        // Otherwise a two-line message sends the first line and leaves the rest.
+    fn a_multiline_message_is_a_bracketed_paste_then_enter() {
+        // A fast multi-line write without an explicit paste end gets collapsed by
+        // Claude 2.x into a `[Pasted text]` block whose paste window eats the
+        // trailing `\r` — the message then sits in the composer unsent. A real
+        // bracketed paste ends with `ESC[201~`, after which the `\r` is submit.
         let writes = send_message("first line\nsecond line");
-        let text = String::from_utf8(writes[0].clone()).unwrap();
 
-        assert!(!text.contains('\n'), "a bare newline would submit mid-message");
-        assert!(text.contains("first line"));
-        assert!(text.contains("second line"));
+        assert_eq!(writes.len(), 2, "the paste and the submit must be separate writes");
+        assert!(writes[0].starts_with(b"\x1b[200~"), "must open bracketed paste");
+        assert!(writes[0].ends_with(b"\x1b[201~"), "must close bracketed paste");
+        // The newline survives verbatim inside the paste — never the old `\\\r`.
+        assert!(writes[0].contains(&b'\n'), "the newline must survive verbatim");
+        assert!(
+            !writes[0].windows(2).any(|w| w == b"\\\r"),
+            "must NOT use the old backslash-CR soft newline",
+        );
+        assert!(!writes[0].ends_with(b"\r"), "the paste chunk must not carry the submit");
+        assert_eq!(writes[1], b"\r");
     }
 
     #[test]

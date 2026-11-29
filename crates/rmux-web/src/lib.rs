@@ -14,6 +14,7 @@
 //! | `POST /api/invoke/{cmd}`  | Access or bearer           | `Web::Yes` commands only |
 //! | `GET  /api/file?path=`    | Access, bearer or `?token=`| the backgrounds dir only |
 //! | `GET  /api/seed`          | Access or bearer           | `<data dir>/seed.json` |
+//! | `GET  /api/sync`          | Access or bearer           | `<data dir>/sync.json`, pushed by the desktop |
 //! | anything else under /api  | Access or bearer           | 404 |
 //! | everything else           | none                       | the static UI |
 //!
@@ -34,6 +35,7 @@ pub mod host;
 
 mod files;
 mod seed;
+mod sync;
 mod ui;
 
 use std::net::SocketAddr;
@@ -94,6 +96,7 @@ pub struct AppState {
     ui_dir: Option<PathBuf>,
     backgrounds: PathBuf,
     seed: PathBuf,
+    sync: PathBuf,
 }
 
 impl AppState {
@@ -117,6 +120,7 @@ pub fn build(options: Options) -> anyhow::Result<(Router, Arc<AppState>)> {
     let conns = Arc::new(Conns::new(options.queue_capacity));
     let backgrounds = options.data_dir.join("backgrounds");
     let seed = options.data_dir.join(seed::FILE_NAME);
+    let sync = options.data_dir.join(sync::FILE_NAME);
     let host = WebHost::new(options.resource_dir, options.data_dir, options.cache_dir, conns.clone());
     let state = Arc::new(AppState {
         ctx: Arc::new(Ctx::new(Arc::new(host))),
@@ -126,6 +130,7 @@ pub fn build(options: Options) -> anyhow::Result<(Router, Arc<AppState>)> {
         ui_dir: options.ui_dir,
         backgrounds,
         seed,
+        sync,
     });
 
     let api = Router::new()
@@ -133,6 +138,7 @@ pub fn build(options: Options) -> anyhow::Result<(Router, Arc<AppState>)> {
         .route("/api/invoke/{cmd}", post(invoke))
         .route("/api/file", get(files::serve))
         .route("/api/seed", get(seed::serve))
+        .route("/api/sync", get(sync::serve))
         .route("/api", any(api_not_found))
         .route("/api/{*rest}", any(api_not_found))
         .layer(DefaultBodyLimit::max(MAX_INVOKE_BODY))
@@ -372,5 +378,55 @@ mod tests {
             assert_eq!(status(&r, &format!("/api/file?token={TOKEN}"), &[cookie(bad)]).await, 401);
         }
         assert_eq!(status(&r, "/api/seed", &[]).await, 401);
+        assert_eq!(status(&r, "/api/sync", &[hdr(&good)]).await, 404);
+        assert_eq!(status(&r, "/api/sync", &[hdr(&forged)]).await, 401);
+        assert_eq!(status(&r, "/api/sync", &[]).await, 401);
+    }
+
+    async fn get_sync(r: &Router, headers: &[(&str, String)]) -> (u16, Option<String>, String) {
+        let mut req = axum::http::Request::get("/api/sync");
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        let res = r.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+        let status = res.status().as_u16();
+        let cache = res.headers().get(header::CACHE_CONTROL).map(|v| v.to_str().unwrap().to_owned());
+        let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, cache, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// `/api/sync`: 404 with no file, the document with `no-store` once the
+    /// desktop has pushed one, a 500 for a malformed or unversioned file, and
+    /// nothing at all without auth.
+    #[tokio::test]
+    async fn sync_serves_the_pushed_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = router(dir.path());
+        let bearer = ("authorization", format!("Bearer {TOKEN}"));
+        let file = dir.path().join("data").join(sync::FILE_NAME);
+
+        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 404);
+
+        let doc = serde_json::json!({
+            "version": 1, "pushedAt": 1, "from": "desktop", "laptopOnly": 0,
+            "servers": [], "projects": [], "sessions": [],
+        });
+        std::fs::write(&file, doc.to_string()).unwrap();
+        let (status, cache, body) = get_sync(&r, std::slice::from_ref(&bearer)).await;
+        assert_eq!(status, 200);
+        assert_eq!(cache.as_deref(), Some("no-store"));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), doc);
+
+        // Without a credential the file is never read out.
+        let (status, _, body) = get_sync(&r, &[]).await;
+        assert_eq!(status, 401);
+        assert!(!body.contains("laptopOnly"), "{body}");
+        let wrong = ("authorization", "Bearer not-the-token-at-all".to_owned());
+        assert_eq!(get_sync(&r, &[wrong]).await.0, 401);
+
+        std::fs::write(&file, r#"{"version": 2}"#).unwrap();
+        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 500);
+        std::fs::write(&file, "not json").unwrap();
+        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 500);
     }
 }

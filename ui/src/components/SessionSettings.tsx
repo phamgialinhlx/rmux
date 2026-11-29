@@ -4,8 +4,6 @@ import {
   api,
   isTauri,
   profileKindFor,
-  type JiraProfile,
-  type JiraProject,
   type LowLatencyOutcome,
   type MoshInstallOutcome,
   type MoshServerStatus,
@@ -20,21 +18,16 @@ import { effectiveLowLatency, useDefaultTransport } from "../lib/transport-defau
 /**
  * Settings for one session.
  *
- * Per-session rather than global, because both of these genuinely differ
- * between pieces of work: a personal Claude subscription on your own projects
- * and the org's Console key on the team's, a different Jira project for each
- * piece of work. A single app-wide value would quietly bill the wrong account
- * and show the wrong board.
- *
- * Assigning a Jira project is what makes the Jira tab appear for this session.
- * A tab that is always present but empty for most sessions is a tab everyone
- * learns to ignore.
+ * Per-session rather than global, because this genuinely differs between pieces
+ * of work: a personal Claude subscription on your own projects and the org's
+ * Console key on the team's. A single app-wide value would quietly bill the
+ * wrong account.
  *
  * **A tab, not a dialog.** These are settings you come back to and read — which
- * account is this billing, which board is it on — and a modal is the wrong shape
- * for something you consult: it covers the session you are configuring, and it
- * has to be dismissed before you can look at anything else. As a tab it sits
- * beside Claude and the terminal, where the rest of the session's surfaces are.
+ * account is this billing — and a modal is the wrong shape for something you
+ * consult: it covers the session you are configuring, and it has to be dismissed
+ * before you can look at anything else. As a tab it sits beside Claude and the
+ * terminal, where the rest of the session's surfaces are.
  */
 export function SessionSettings({ sessionId }: { sessionId: string }) {
   const session = useWorkspace((s) => s.sessions.find((x) => x.id === sessionId));
@@ -72,14 +65,6 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
    * - **CONTEXT WINDOW** is the denominator of the rail's context meter, which
    *   is filled from `claude_transcript`'s usage. Nothing else produces one, so
    *   for pi and for a shell the field would configure a meter that never draws.
-   * - **JIRA PROJECT** is offered to both agent kinds. It is not only the Claude
-   *   pane's Jira tab: the rail's JIRA widget renders for whichever session is
-   *   active and is keyed by its id, so a pi conversation pointed at a ticket
-   *   gets a working board and its transitions. The tab is Claude-only, so the
-   *   copy below says which of the two a given session gets rather than
-   *   promising a tab that will not appear. A shell is left out: it is a
-   *   terminal rather than a piece of tracked work, and nothing in a shell pane
-   *   ever reads it.
    */
   const kind = session?.kind;
   const isClaude = kind === "claude";
@@ -87,15 +72,9 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
   /** Which profiles this session can run under — claude, deepseek (dsh) or
    *  openai (Codex). `undefined` for pi and a shell, which take none. */
   const profileKind = kind ? profileKindFor(kind) : undefined;
-  const showJira = kind === "claude" || kind === "pi";
 
-  const [profiles, setProfiles] = useState<JiraProfile[] | null>(null);
-  const [profile, setProfile] = useState("");
-  const [projects, setProjects] = useState<JiraProject[]>([]);
-  const [project, setProject] = useState(session?.jiraProject ?? "");
   const [account, setAccount] = useState(session?.claudeAccount ?? "");
   const [window_, setWindow] = useState(String(session?.contextWindow ?? ""));
-  const [error, setError] = useState<string | null>(null);
   /**
    * What this connection would make of a low-latency request.
    *
@@ -128,42 +107,6 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
   /** Shown after a verified install, then allowed to fade — a success is not a
    *  state to live with, unlike the two failures beside it. */
   const [installed, setInstalled] = useState<string | null>(null);
-  /** Why the connection list could not be read, as the server put it. */
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  // Which Jira connections exist is the server's configuration, not ours — so
-  // it is asked for rather than assumed, exactly as the sign-in flow does.
-  //
-  // **The failure is reported, not flattened.** This used to `catch` into an
-  // empty list, so "you are not signed in", "the server said no" and "there
-  // genuinely are no connections" all rendered as one sentence covering all
-  // three — which tells the operator nothing about which one to go and fix.
-  //
-  // Gated on the section being shown, not only on the section being rendered:
-  // asking the Cowork server which Jira connections exist, for a shell that
-  // will never display the answer, is exactly the "a widget switched off must
-  // not run" failure in miniature.
-  useEffect(() => {
-    if (!isTauri() || !showJira) return;
-    let cancelled = false;
-    api
-      .jiraProfiles()
-      .then((list) => {
-        if (cancelled) return;
-        setProfiles(list);
-        setProfileError(null);
-        if (list.length === 1) setProfile(list[0]!.name);
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setProfiles([]);
-        setProfileError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showJira]);
 
   /**
    * Ask, once, when this tab is opened.
@@ -274,23 +217,6 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
     return () => clearTimeout(timer);
   }, [installed]);
 
-  useEffect(() => {
-    if (!profile) {
-      setProjects([]);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    api
-      .jiraProjects(profile)
-      .then((list) => !cancelled && setProjects(list))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [profile]);
-
   const [saved, setSaved] = useState(false);
 
   /**
@@ -306,7 +232,6 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
       ...(isClaude
         ? { claudeAccount: account.trim(), contextWindow: Number(window_) || 0 }
         : {}),
-      ...(showJira ? { jiraProject: project } : {}),
     });
     // Confirmed in place, next to the control that did it, and allowed to fade —
     // there is no dialog to close, so without this nothing marks that the click
@@ -808,79 +733,10 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
         </label>
         )}
 
-        {showJira && (
-        <div className="flex flex-col gap-1" style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-          <span className="micro">JIRA PROJECT</span>
-          {profiles === null ? (
-            <span className="micro">looking for Jira connections…</span>
-          ) : profileError ? (
-            <div className="flex flex-col gap-1">
-              <span role="alert" className="data text-[10.5px]" style={{ color: "rgb(var(--primary))" }}>
-                {profileError}
-              </span>
-              <span className="data text-[10px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-                {/* The two causes worth naming, because they need different
-                    actions and the message above is the server's, not ours. */}
-                {/sign in/i.test(profileError)
-                  ? "Sign in from the footer — the Jira credential lives on the Cowork server and never comes here."
-                  : "That came from your Cowork server. rmux only asks it which connections exist."}
-              </span>
-            </div>
-          ) : profiles.length === 0 ? (
-            <span className="data text-[10.5px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-              You are signed in, and your Cowork server has no Jira connection configured. An
-              admin adds one there with <span style={{ color: "var(--text)" }}>PUT /jira/profiles/:name</span>;
-              rmux cannot create one, because the credential is the server's to hold.
-            </span>
-          ) : (
-            <>
-              {profiles.length > 1 && (
-                <select
-                  value={profile}
-                  className="data inset px-2 py-[5px] text-[12px] outline-none"
-                  style={field}
-                  onChange={(e) => setProfile(e.target.value)}
-                >
-                  <option value="">choose a connection…</option>
-                  {profiles.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <select
-                value={project}
-                disabled={!profile || loading}
-                className="data inset px-2 py-[5px] text-[12px] outline-none"
-                style={field}
-                onChange={(e) => setProject(e.target.value)}
-              >
-                <option value="">{loading ? "loading projects…" : "no project — hide the tab"}</option>
-                {projects.map((p) => (
-                  <option key={p.key} value={p.key}>
-                    {p.key} — {p.name}
-                  </option>
-                ))}
-              </select>
-              <span className="data text-[10px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-                {/* Named per kind rather than promised in general: a pi pane has
-                    no Jira tab to add, and telling someone a tab will appear
-                    that then does not is the same "is this broken?" impression
-                    as showing a dead control. */}
-                {isClaude
-                  ? "Choosing a project adds a Jira tab to this session, and a JIRA widget to the rail while it is the active session."
-                  : "Choosing a project adds a JIRA widget to the rail while this is the active session. pi panes have no Jira tab of their own."}
-              </span>
-            </>
-          )}
-        </div>
-        )}
-
         {/* Saved fields only. TRANSPORT and the rest write straight to the
             store as they are clicked, so a shell — which has nothing else —
             gets no button that would save nothing. */}
-        {(isClaude || showJira) && (
+        {isClaude && (
           <div className="flex items-center gap-3">
             <button type="button" className="btn btn-primary" onClick={save}>
               Save
@@ -893,7 +749,7 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
             outside the desktop shell, where there is no connection to ask about
             a transport either. An empty box reads as a pane that failed to
             load, so it says which it is. */}
-        {!isClaude && !showJira && !isTauri() && (
+        {!isClaude && !isTauri() && (
           <span
             className="data text-[10.5px] leading-relaxed"
             style={{ borderTop: "1px solid var(--border)", paddingTop: 12, color: "var(--text-soft)" }}
@@ -901,12 +757,6 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
             A shell session's only setting is its transport, and that needs the rmux desktop
             shell — there is no connection to measure in a browser preview.
           </span>
-        )}
-
-        {error && (
-          <p role="alert" className="data text-[11px]" style={{ color: "rgb(var(--primary))" }}>
-            {error}
-          </p>
         )}
       </div>
     </div>

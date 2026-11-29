@@ -256,16 +256,58 @@ rather than answering its dialog; never close what you did not spawn; spawned
 sessions appear in the operator's window; do not stop rmux.
 
 **Installed** by the daemon whenever it creates a session whose command is
-`claude` (app, bridge or CLI): `~/.claude/skills/rmux/SKILL.md`, temp-then-rename.
+`claude`, `codex` or `pi` (app, bridge or CLI), temp-then-rename, one copy per
+harness:
+
+| Harness | Path | When |
+|---|---|---|
+| Claude | `~/.claude/skills/rmux/SKILL.md` | always |
+| Codex | `~/.codex/skills/rmux/SKILL.md` | `~/.codex` exists |
+| pi | `~/.pi/agent/skills/rmux/SKILL.md` | `~/.pi` exists |
+
+Not `~/.agents/skills` as well: pi reads both its own folder and that one, and
+two skills named `rmux` would be one too many.
+
 The installed copy carries `<!-- rmux-managed fnv=<hash> -->` (after the YAML
 frontmatter, which must stay first). An existing file is replaced only when it
 carries that marker **and** its text still hashes to it — i.e. an unmodified copy
 from some rmux build. An edited copy, or a skill named `rmux` that rmux did not
 write, is never touched. An identical copy is not rewritten.
 
-**pi:** not installed. Nothing in rmux's pi integration (`rmux-claude-core::pi`)
-establishes a skills directory convention for pi, so there is no verified place
-to put it.
+## 3a. Roles
+
+`rmux spawn --role NAME` starts a domain-specific agent from
+`<project>/.rmux/roles/NAME.md` (or `NAME/ROLE.md`). Roles are **per project** —
+the project is the nearest folder with a `.git` — and there are no personal
+ones. Coding agents create and manage them through the CLI; the app has no role
+screen. Format and rules: the module docs of `crates/rmux-agent/src/roles.rs`.
+
+- Front matter: `description`, `agent` (claude/codex/pi), `profile` (a model
+  profile by **name** or id), `model`, and for Claude `tools`,
+  `disallowed-tools`, `mcp` (only those servers: `--strict-mcp-config`). A
+  `NAME/ROLE.md` folder's `skills/` loads as a plugin dir for that role only.
+- The body is the role's instructions. Claude: written to
+  `~/.rmux/roles/.prompts/NAME-<hash>.md` (0600, content-addressed) and passed
+  with `--append-system-prompt-file`, **last** — `--tools`, `--disallowedTools`
+  and `--mcp-config` are variadic and would swallow the positional prompt.
+  Codex/pi: the instructions open the first message.
+- The project's `CLAUDE.md`/`AGENTS.md` still loads: project facts there,
+  role facts in the role.
+- Profiles by name: `setenv --set ID --label NAME` records
+  `~/.rmux/profile-names.json` (names only). The desktop delivers every profile
+  to each server on start (`model_profile_sync`), so a role's profile is there.
+- `rmux roles [--json]`, `roles show NAME`, `roles new NAME [--description]
+  [--agent] [--profile] [--model] [--tools] [--disallowed-tools] [--mcp]
+  [--instructions TEXT|-] [--force]`, `roles set NAME …` (only the flags given
+  change; `""` clears), `roles rm NAME`, and `rmux profiles [--kind] [--json]`
+  (names and ids the desktop delivered — never values). `spawn --dry-run`
+  prints the launch line without starting anything.
+- The app keeps a child's `role` (from `children.json`) on its session. A
+  restart from the UI — the operator's way to apply a changed model profile —
+  calls `rmux roles args NAME --cwd DIR` and adds the role's flags again
+  (Claude) or its model (Codex), re-reading the file. A failure there is logged
+  and not fatal, because the same start call reattaches to live sessions. The
+  child's own recorded profile wins over its parent's when the app adopts it.
 
 ---
 

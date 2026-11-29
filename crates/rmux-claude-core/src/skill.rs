@@ -91,7 +91,50 @@ pub enum SkillInstall {
 /// Best-effort by design, like [`crate::pi::install_status_extension`]: a host
 /// where it cannot be written still runs Claude, only without the skill.
 pub fn install_claude_skill(home: &str) -> std::io::Result<SkillInstall> {
-    let path = PathBuf::from(claude_skill_path(home));
+    install_skill_at(&PathBuf::from(claude_skill_path(home)))
+}
+
+/// Where each harness reads a user-level skill named `rmux`.
+///
+/// Claude always (it is the harness rmux launches most). Codex reads
+/// `~/.codex/skills`, pi `~/.pi/agent/skills` (pi's docs: global skills live
+/// there and in `~/.agents/skills`). Each harness gets **one** copy — pi reads
+/// both folders, and two skills called `rmux` would be one too many — and only
+/// when that harness's own folder already exists: rmux does not create a
+/// config tree for a tool that is not installed.
+pub fn skill_paths_for(harness: &str, home: &str) -> Vec<PathBuf> {
+    let home = std::path::Path::new(home.trim_end_matches('/'));
+    match harness {
+        "claude" => vec![PathBuf::from(claude_skill_path(&home.to_string_lossy()))],
+        "codex" if home.join(".codex").is_dir() => vec![home.join(".codex/skills/rmux/SKILL.md")],
+        "pi" if home.join(".pi").is_dir() => vec![home.join(".pi/agent/skills/rmux/SKILL.md")],
+        _ => Vec::new(),
+    }
+}
+
+/// Install the skill for whichever harness a session runs (`claude`, `codex`,
+/// `pi`), at every path [`skill_paths_for`] names. The first error wins; the
+/// other paths are still attempted.
+pub fn install_for(harness: &str, home: &str) -> std::io::Result<Vec<(PathBuf, SkillInstall)>> {
+    let mut done = Vec::new();
+    let mut first_err = None;
+    for path in skill_paths_for(harness, home) {
+        match install_skill_at(&path) {
+            Ok(outcome) => done.push((path, outcome)),
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    match first_err {
+        Some(e) if done.is_empty() => Err(e),
+        _ => Ok(done),
+    }
+}
+
+/// [`install_claude_skill`] at an explicit path — same rules.
+pub fn install_skill_at(path: &std::path::Path) -> std::io::Result<SkillInstall> {
+    let path = path.to_path_buf();
     let wanted = rendered_skill();
 
     let outcome = match std::fs::read_to_string(&path) {
@@ -181,6 +224,24 @@ mod tests {
         // A skill called rmux that we never wrote at all.
         std::fs::write(&path, "---\nname: rmux\n---\nmine\n").unwrap();
         assert_eq!(install_claude_skill(&home).unwrap(), SkillInstall::KeptUserCopy);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn other_harnesses_get_the_skill_only_where_they_are_installed() {
+        let home = scratch_home("harness");
+        assert!(skill_paths_for("codex", &home).is_empty(), "no ~/.codex, no write");
+        assert!(skill_paths_for("pi", &home).is_empty());
+        std::fs::create_dir_all(format!("{home}/.codex")).unwrap();
+        std::fs::create_dir_all(format!("{home}/.pi")).unwrap();
+        std::fs::create_dir_all(format!("{home}/.agents")).unwrap();
+        assert_eq!(skill_paths_for("codex", &home), vec![PathBuf::from(format!("{home}/.codex/skills/rmux/SKILL.md"))]);
+        assert_eq!(skill_paths_for("pi", &home), vec![PathBuf::from(format!("{home}/.pi/agent/skills/rmux/SKILL.md"))]);
+        assert_eq!(skill_paths_for("claude", &home).len(), 1);
+        let done = install_for("pi", &home).unwrap();
+        assert_eq!(done.len(), 1, "one copy: pi also reads ~/.agents/skills");
+        assert_eq!(done[0].1, SkillInstall::Written);
+        assert!(install_for("pi", &home).unwrap().iter().all(|(_, o)| *o == SkillInstall::Current));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -104,6 +104,12 @@ fn save(aliases: &BTreeMap<String, String>) -> anyhow::Result<()> {
 /// is running, and an entry for a session that ended is a name nothing can
 /// resolve. Without it the file grows for the life of the host.
 pub fn set(key: &str, alias: &str, live: &[String]) -> anyhow::Result<()> {
+    // A hibernated session keeps its name, and can be renamed while asleep.
+    let live = &{
+        let mut all = live.to_vec();
+        all.extend(crate::hibernate::names());
+        all
+    };
     let alias = alias.trim();
     anyhow::ensure!(!alias.is_empty(), "an alias cannot be empty");
     anyhow::ensure!(

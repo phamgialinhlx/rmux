@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { api, type DirEntry, type TargetRef } from "../lib/api";
+import { api, hasBackend, type DirEntry, type TargetRef } from "../lib/api";
 
 /**
  * Browse a target's directories and pick one.
@@ -52,6 +52,21 @@ function LinkIcon() {
   );
 }
 
+/**
+ * Why a typed folder name cannot be created, or `null` when it can.
+ *
+ * The name is joined onto the folder being browsed, so a separator would reach
+ * somewhere other than where the operator is looking, and `.`/`..` name folders
+ * that already exist. NUL cannot appear in a Unix filename at all.
+ */
+export function folderNameProblem(name: string): string | null {
+  if (!name) return "type a name";
+  if (name === "." || name === "..") return `"${name}" is not a new folder`;
+  if (name.includes("/")) return "a name cannot contain /";
+  if (name.includes("\0")) return "a name cannot contain NUL";
+  return null;
+}
+
 /** Path split into clickable segments, each with the full path to jump to. */
 function crumbs(path: string): { label: string; path: string }[] {
   const parts = path.split("/").filter(Boolean);
@@ -83,6 +98,11 @@ export function FolderBrowser({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  // New-folder field: `null` while closed. Its error stays until the next
+  // attempt, beside the field that caused it.
+  const [newName, setNewName] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const load = useCallback(
     async (next: string) => {
@@ -114,6 +134,35 @@ export function FolderBrowser({
   const enter = async (name: string) => {
     const child = await api.fsJoin(path, name);
     void load(child);
+  };
+
+  const cancelNew = () => {
+    setNewName(null);
+    setCreateError(null);
+  };
+
+  // Created inside the folder on screen, then entered — the browser always
+  // opens the directory it is in, so entering it *is* selecting it. The backend
+  // refuses to clobber (`mkdir`, not `mkdir -p`); its refusal is shown as-is.
+  const createFolder = async () => {
+    const name = (newName ?? "").trim();
+    const problem = folderNameProblem(name);
+    if (problem) {
+      setCreateError(problem);
+      return;
+    }
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const child = await api.fsJoin(path, name);
+      await api.fsCreateDir(target, child);
+      setNewName(null);
+      await load(child);
+    } catch (e) {
+      setCreateError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCreating(false);
+    }
   };
 
   const goUp = async () => {
@@ -165,10 +214,74 @@ export function FolderBrowser({
         >
           {showHidden ? "hiding nothing" : "show hidden"}
         </button>
+        {/* Absent without a backend: there is nothing to create the folder on. */}
+        {hasBackend() && newName === null && (
+          <button
+            type="button"
+            className="chip"
+            onClick={() => {
+              setNewName("");
+              setCreateError(null);
+            }}
+            disabled={loading}
+          >
+            + new folder
+          </button>
+        )}
         <span className="micro ml-auto">
           {folders.length} folder{folders.length === 1 ? "" : "s"}
         </span>
       </div>
+
+      {newName !== null && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <input
+              autoFocus
+              className="data min-w-0 flex-1 px-2 py-[4px] text-[12px]"
+              style={{
+                background: "transparent",
+                border: "1px solid var(--border)",
+                color: "var(--text)",
+              }}
+              placeholder={`new folder in ${path.split("/").filter(Boolean).pop() ?? path}`}
+              aria-label="New folder name"
+              value={newName}
+              disabled={creating}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                // Keys typed into the name belong to the name: Enter must not
+                // reach window shortcuts, and Escape closes this field rather
+                // than the whole dialog.
+                e.stopPropagation();
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void createFolder();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelNew();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="chip"
+              onClick={() => void createFolder()}
+              disabled={creating || loading}
+            >
+              {creating ? "Creating…" : "create"}
+            </button>
+            <button type="button" className="chip" onClick={cancelNew} disabled={creating}>
+              cancel
+            </button>
+          </div>
+          {createError && (
+            <p role="alert" className="data text-[11px]" style={{ color: "rgb(var(--primary))" }}>
+              {createError}
+            </p>
+          )}
+        </div>
+      )}
 
       <div
         // **A ceiling of its own, not an inherited one.**

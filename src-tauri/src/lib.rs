@@ -19,12 +19,10 @@ mod tunnels;
 mod dsh;
 pub mod bridge;
 mod claude_login;
-mod auth;
-mod face_models;
+mod external;
 mod glass;
 mod identity_migration;
 mod keychain;
-mod lock;
 pub mod logs;
 mod new_window;
 mod settings_window;
@@ -48,33 +46,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
         std::sync::Arc::new(rmux_app::registry()),
         tauri::generate_handler![
             clipboard::clipboard_write,
-            auth::auth_config,
-            auth::sign_in,
-            auth::open_external,
-            auth::jira_start,
-            auth::jira_poll,
-            auth::resume_session,
-            auth::sign_out,
-            auth::jira_profiles,
-            auth::jira_projects,
-            auth::jira_missions,
-            auth::jira_mission,
-            auth::jira_transitions,
-            auth::jira_transition,
-            auth::jira_comment,
-            auth::jira_create,
+            external::open_external,
             settings_window::open_settings,
             new_window::open_window,
-            lock::lock_status,
-            lock::lock_enable,
-            lock::lock_disable,
-            lock::lock_unlock,
-            lock::lock_unlock_face,
-            lock::face_enroll,
-            lock::face_status,
-            face_models::face_models_status,
-            face_models::face_models_install,
-            face_models::face_model_file,
             askpass::answer_prompt,
             notify::notify,
             notify::notify_reset,
@@ -215,32 +189,10 @@ pub fn run() {
         // **no** ACL grant, and `tests/updater_acl.rs` keeps it that way. The
         // signature is checked against `plugins.updater.pubkey`.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        // Face model weights. See `face_models::SCHEME` for why this is a
-        // protocol of our own rather than Tauri's asset: handler.
-        .register_uri_scheme_protocol(face_models::SCHEME, |ctx, request| {
-            let name = request.uri().path().trim_start_matches('/').to_owned();
-            match face_models::serve(ctx.app_handle(), &name) {
-                Some(bytes) => tauri::http::Response::builder()
-                    .header("Content-Type", if name.ends_with(".json") {
-                        "application/json"
-                    } else {
-                        "application/octet-stream"
-                    })
-                    // `tauri://localhost` fetching `models://localhost` is a
-                    // *cross-origin* request, so without this the webview
-                    // rejects the response before the caller sees it — and
-                    // reports only "Load failed", with no mention of CORS.
-                    .header("Access-Control-Allow-Origin", "*")
-                    .body(bytes)
-                    .unwrap_or_else(|_| empty_response()),
-                None => empty_response(),
-            }
-        })
         // The stores of the commands that live in `rmux-app` (terminal, files,
         // metrics, claude, claude status, agent) are *not* managed here: they
         // are held in the one `Ctx` (`bridge::ctx`), and desktop-only code that
         // needs one reaches it through that, so each exists exactly once.
-        .manage(auth::AuthStore::default())
         .manage(askpass::PromptStore::default())
         .manage(claude_login::LoginStore::default())
         .manage(tunnels::TunnelStore::default())
@@ -315,11 +267,6 @@ pub fn run() {
                 tauri::async_runtime::block_on(control::shutdown(&handle));
             }
         });
-}
-
-/// A 404 for the model protocol.
-fn empty_response() -> tauri::http::Response<Vec<u8>> {
-    tauri::http::Response::builder().status(404).body(Vec::new()).expect("static response")
 }
 
 /// Re-exported for command handlers; the shared spec builder itself moved to

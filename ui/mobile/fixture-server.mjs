@@ -48,6 +48,84 @@ export const SESSIONS = [
   },
 ];
 
+/** A server only the laptop can reach — `host_sessions` fails for it. */
+const VPNBOX = { id: ["ssh", "vpnbox", "", ""].join(SEP), target: { host: "vpnbox" } };
+const P_VPN = { id: projectId(VPNBOX, "/opt/ledger"), serverId: VPNBOX.id, folder: "/opt/ledger", label: "ledger" };
+
+/** A session the desktop started on devbox, known to the phone only through sync. */
+const DESK_ONLY = { id: "session-deskonly", projectId: P_SRV.id, kind: "claude", name: "Bump the base image to bookworm", resume: "conv-desk" };
+
+/**
+ * What `GET /api/sync` answers: the desktop's pushed workspace. It renames a
+ * seeded session, adds one, adds a server the web host cannot reach, and
+ * carries the desktop's own adoption of `claude-session-livenew` — so the
+ * phone's adopted copy of that daemon must drop out of the list.
+ */
+function syncDoc() {
+  return {
+    version: 1,
+    pushedAt: Date.UTC(2026, 10, 13, 9, 55),
+    from: "dev-laptop",
+    laptopOnly: 2,
+    servers: [LOCAL, DEVBOX, VPNBOX],
+    projects: [P_API, P_SRV, P_VPN],
+    sessions: [
+      { id: "session-deploy", projectId: P_SRV.id, kind: "claude", name: "CDN cache invalidation (renamed on the desktop)", resume: "conv-deploy", renamed: true },
+      DESK_ONLY,
+      { id: "session-deskadopt", projectId: P_API.id, kind: "claude", name: "Add rate limits to the export endpoint", hostName: "claude-session-livenew", renamed: true },
+      { id: "term-vpn", projectId: P_VPN.id, kind: "terminal", name: "psql" },
+    ],
+  };
+}
+
+// ── a small fake filesystem, for the new-session folder step ────────────────
+const DIRS = new Map([
+  ["/", ["home", "srv", "opt", "tmp"]],
+  ["/home", ["dev"]],
+  ["/home/dev", ["projects", ".config", "notes", "scratch"]],
+  ["/home/dev/projects", ["billing-api", "storefront", "infra", "design-system", "data-pipeline", "mobile-app", "docs-site", "experiments"]],
+  ["/home/dev/projects/billing-api", ["src", "test", "node_modules", ".git"]],
+  ["/home/dev/projects/storefront", ["src", "public"]],
+  ["/srv", ["app"]],
+  ["/srv/app", ["releases", "shared"]],
+]);
+const listDir = (path) => {
+  const names = DIRS.get(path);
+  if (!names) throw new Error(`cannot open directory ${path}: No such file or directory`);
+  return names.map((name) => ({ name, kind: "directory", size: 0, modified: 0 }));
+};
+const joinPath = (parent, name) => (parent === "/" ? `/${name}` : `${parent}/${name}`);
+const parentOf = (path) => (path === "/" ? null : path.slice(0, path.lastIndexOf("/")) || "/");
+
+let autoHours = 24;
+/** Daemon names hibernated through the fixture, so `host_sessions` reports them. */
+const asleep = new Set();
+const never = new Set();
+let metricsTick = 0;
+
+function overview(target) {
+  const local = !target.host;
+  const sessions = (local
+    ? [
+        { session: "claude-session-login", alias: "Fix the login redirect loop", kind: "claude", status: "idle", idleSeconds: 5400, memory: 612 * 1024 ** 2, cpu: 0.4, attached: false, cwd: P_API.folder },
+        { session: "claude-session-blocked", alias: "Rotate the webhook signing secret", kind: "claude", status: "waiting", idleSeconds: null, memory: 488 * 1024 ** 2, cpu: 1.2, attached: true, cwd: P_API.folder },
+        { session: "pi-pisession-parser", alias: null, kind: "pi", status: "busy", idleSeconds: null, memory: 1.4 * 1024 ** 3, cpu: 38, attached: false, cwd: P_WEB.folder },
+        { session: "term-shell", alias: "shell", kind: "terminal", status: "unknown", idleSeconds: null, memory: 12 * 1024 ** 2, cpu: 0, attached: false, cwd: P_API.folder },
+        { session: "claude-session-orphan", alias: "Old migration experiment", kind: "claude", status: "idle", idleSeconds: 86400 * 3, memory: 902 * 1024 ** 2, cpu: 0, attached: false, cwd: "/home/dev/projects/experiments" },
+      ]
+    : [{ session: "claude-session-deploy", alias: null, kind: "claude", status: "idle", idleSeconds: 900, memory: 530 * 1024 ** 2, cpu: 0.1, attached: false, cwd: "/srv/app" }]
+  ).map((s) => ({ pid: 4200, ageSeconds: 7200, hibernatable: s.kind !== "terminal", never: never.has(s.session), ...s }));
+  return {
+    sessions,
+    hibernated: local
+      ? [{ session: "codex-codexsession-old", alias: "Port the CLI to clap 4", kind: "codex", cwd: P_WEB.folder, hibernatedAt: Math.floor(Date.now() / 1000) - 7200, memory: 760 * 1024 ** 2, reason: "auto", never: false }]
+      : [],
+    auto: { afterHours: autoHours, never: [...never] },
+    host: { memTotal: 32 * 1024 ** 3, memAvailable: 19.5 * 1024 ** 3 },
+    sessionMemory: sessions.reduce((n, s) => n + (s.memory ?? 0), 0),
+  };
+}
+
 /** The daemon name rmux attaches a fixture session by (`reattachName`). */
 const daemonName = (s) => (s.kind === "terminal" ? s.id : `${s.kind}-${s.id}`);
 
@@ -57,6 +135,8 @@ const daemonName = (s) => (s.kind === "terminal" ? s.id : `${s.kind}-${s.id}`);
  * something to adopt — named by its host alias.
  */
 function hostSessions(target) {
+  if (target.host === "vpnbox") throw new Error("ssh: connect to host vpnbox port 22: Network is unreachable");
+  if (target.host && target.host !== "devbox") throw new Error(`ssh: Could not resolve hostname ${target.host}: Name or service not known`);
   const server = target.host ? DEVBOX : LOCAL;
   const folders = new Map([P_API, P_WEB, P_SRV].map((p) => [p.id, p]));
   const rows = SESSIONS.filter((s) => folders.get(s.projectId)?.serverId === server.id).map((s) => ({
@@ -70,6 +150,19 @@ function hostSessions(target) {
     cpu: null,
     cwd: folders.get(s.projectId)?.folder ?? null,
   }));
+  if (server === DEVBOX) {
+    rows.push({
+      name: daemonName(DESK_ONLY),
+      alias: null,
+      pid: 4300,
+      ageSeconds: 120,
+      attached: false,
+      command: "CLAUDE_CODE_NO_FLICKER=1 claude --resume conv-desk",
+      memory: null,
+      cpu: null,
+      cwd: P_SRV.folder,
+    });
+  }
   if (server === LOCAL) {
     rows.push({
       name: "claude-session-livenew",
@@ -314,8 +407,11 @@ export function rmuxFixture() {
         return transcriptFor(session?.conversation ?? "empty");
       }
       case "claude_start":
-      case "pi_start":
       case "codex_start":
+        // Attaching is waking.
+        asleep.delete(String(args.sessionName ?? args.session ?? ""));
+        return start(args, conn);
+      case "pi_start":
       case "terminal_open":
         return start(args, conn);
       case "claude_state":
@@ -331,7 +427,79 @@ export function rmuxFixture() {
         await new Promise((r) => setTimeout(r, 400));
         return null;
       case "host_sessions":
-        return hostSessions(args.target ?? {});
+        return hostSessions(args.target ?? {}).map((r) => (asleep.has(r.name) ? { ...r, hibernated: true } : r));
+      case "fs_home":
+        return "/home/dev";
+      case "fs_list":
+        return listDir(String(args.path ?? "/"));
+      case "fs_join":
+        return joinPath(String(args.parent), String(args.name));
+      case "fs_parent":
+        return parentOf(String(args.path));
+      case "fs_create_dir": {
+        const path = String(args.path);
+        const parent = parentOf(path);
+        const name = path.slice(path.lastIndexOf("/") + 1);
+        const siblings = DIRS.get(parent) ?? [];
+        if (siblings.includes(name)) throw new Error(`cannot create ${path}: File exists`);
+        DIRS.set(parent, [...siblings, name]);
+        DIRS.set(path, []);
+        return null;
+      }
+      case "model_profiles":
+        return [
+          { id: "p-kimi", name: "Kimi", kind: "claude", endpoint: "https://api.moonshot.example/anthropic", hasCredential: true, vars: [] },
+          { id: "p-work", name: "Work subscription", kind: "claude", endpoint: null, hasCredential: true, vars: [] },
+          { id: "p-openai", name: "OpenAI key", kind: "openai", endpoint: null, hasCredential: true, vars: [] },
+        ];
+      case "model_chains":
+        return { chains: [], defaults: {} };
+      case "host_overview":
+        if (args.target?.host === "vpnbox") throw new Error("ssh: connect to host vpnbox port 22: Network is unreachable");
+        await new Promise((r) => setTimeout(r, 300));
+        return overview(args.target ?? {});
+      case "metrics_sample": {
+        metricsTick += 1;
+        return {
+          cpuPercent: metricsTick > 1 ? 23 + (metricsTick % 7) * 3 : null,
+          memoryUsedBytes: 12.5 * 1024 ** 3,
+          memoryTotalBytes: 32 * 1024 ** 3,
+          loadAverage: 1.84,
+          hostname: args.target?.host ? "devbox-01" : "web-host",
+          uptimeSeconds: 86400 * 12,
+          netRxBps: metricsTick > 1 ? 182_000 : null,
+          netTxBps: metricsTick > 1 ? 41_000 : null,
+          cores: 8,
+        };
+      }
+      case "metrics_processes":
+        return [
+          { pid: 4211, name: "node (pi)", cpuPercent: 210, memoryPercent: 4.4 },
+          { pid: 3120, name: "node (claude)", cpuPercent: 12, memoryPercent: 1.9 },
+          { pid: 881, name: "postgres", cpuPercent: 8, memoryPercent: 3.1 },
+          { pid: 1290, name: "rmux-agent", cpuPercent: 1.5, memoryPercent: 0.2 },
+          { pid: 77, name: "sshd", cpuPercent: 0.3, memoryPercent: 0.1 },
+        ];
+      case "hibernate_auto":
+        autoHours = args.afterHours ?? null;
+        return null;
+      case "hibernate_never":
+        if (args.never) never.add(args.session);
+        else never.delete(args.session);
+        return null;
+      case "session_hibernate":
+        asleep.add(String(args.session));
+        await new Promise((r) => setTimeout(r, 300));
+        return null;
+      case "session_wake":
+        asleep.delete(String(args.session));
+        await new Promise((r) => setTimeout(r, 300));
+        return null;
+      case "server_alias":
+      case "claude_end_session":
+      case "terminal_close":
+        await new Promise((r) => setTimeout(r, 300));
+        return null;
       case "claude_list_sessions":
       case "claude_list_all_sessions":
       case "pi_list_all_sessions":
@@ -344,6 +512,11 @@ export function rmuxFixture() {
 
   const api = async (req, res, next) => {
     const url = req.url ?? "";
+    if (url === "/api/sync") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(syncDoc()));
+      return;
+    }
     if (url === "/api/seed") {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify(seed()));
@@ -352,7 +525,15 @@ export function rmuxFixture() {
     if (url.startsWith("/api/invoke/") && req.method === "POST") {
       const cmd = decodeURIComponent(url.slice("/api/invoke/".length));
       const args = await readBody(req);
-      const result = await answer(cmd, args, req.headers["x-rmux-conn"]);
+      let result;
+      try {
+        result = await answer(cmd, args, req.headers["x-rmux-conn"]);
+      } catch (e) {
+        res.statusCode = 500;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ message: e instanceof Error ? e.message : String(e) }));
+        return;
+      }
       res.setHeader("Content-Type", "application/json");
       res.end(result === null ? "" : JSON.stringify(result));
       return;

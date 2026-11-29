@@ -1,3 +1,4 @@
+import { SessionPowerButton } from "./SessionPower";
 import { useEffect, useRef, useState } from "react";
 
 import { useWorkspace } from "../lib/workspace";
@@ -108,6 +109,7 @@ export function CodexSessionPane({ session }: { session: SessionV3 }) {
   // git, and the companion shell. Each sub-view opens with a `←` back to pi.
   const headerActions = (
     <>
+      <SessionPowerButton session={session} />
       <IconButton label="Open the transcript" onClick={() => setView("transcript")}>
         <Icon d={TRANSCRIPT_PATH} />
       </IconButton>
@@ -165,6 +167,7 @@ export function CodexSessionPane({ session }: { session: SessionV3 }) {
             agentSession={reattachName(session)}
             resume={session.resume}
             modelProfile={session.modelProfile}
+            role={session.role}
             bypassApprovals={session.bypassApprovals}
             codexSandbox={session.codexSandbox}
             lowLatency={effectiveLowLatency(session)}

@@ -1,5 +1,5 @@
+import { startHibernateWatch } from "../lib/hibernate-watch";
 import { useEffect, useMemo, useState } from "react";
-import { AnimatePresence } from "motion/react";
 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Metrics } from "../components/Metrics";
@@ -26,9 +26,9 @@ import { QuickOpen } from "../components/QuickOpen";
 import { startStatusWatch } from "../lib/status-watch";
 import { startChildrenWatch } from "../lib/children-watch";
 import { startAliasSync } from "../lib/alias-watch";
+import { startWebSync } from "../lib/web-sync";
 import { useAutoBridge } from "../lib/redstone-auto-bridge";
-import { api, isTauri, type LockStatus, type SignedIn } from "../lib/api";
-import { SignIn } from "../components/SignIn";
+import { api } from "../lib/api";
 import { Dashboard } from "./Dashboard";
 
 /**
@@ -39,23 +39,19 @@ import { Dashboard } from "./Dashboard";
  * app's job is not "edit this folder" — it is "keep several pieces of work
  * moving across several machines, and tell me which one needs me".
  */
-export function Workbench({
-  session,
-  onSession,
-}: {
-  session: SignedIn | null;
-  onSession: (session: SignedIn | null) => void;
-}) {
-  const [signInOpen, setSignInOpen] = useState(false);
-  const [lock, setLock] = useState<LockStatus | null>(null);
-
+export function Workbench() {
   // The rail's status for sessions that are not on screen. Started here rather
   // than in a pane, because a pane only exists for a session you can see.
   useEffect(() => startStatusWatch(), []);
   // Sub-sessions agents spawn on their hosts (`rmux spawn`) appear beside their
   // parent pane without taking focus. See `lib/children-watch.ts`.
   useEffect(() => startChildrenWatch(), []);
+  useEffect(() => startHibernateWatch(), []);
   useEffect(() => startAliasSync(), []);
+  // Keep any server running rmux-web up to date with this workspace, so the
+  // phone lists what was started here. Desktop and primary window only; see
+  // `lib/web-sync.ts`.
+  useEffect(() => startWebSync(), []);
   // One watcher for the whole app: attention is singular, so counting it per
   // pane would credit every mounted session at once. See `lib/attention.ts`.
   useEffect(() => startAttentionWatch(), []);
@@ -63,18 +59,6 @@ export function Workbench({
   // the panels, so it runs regardless of which panel is open. All guards live
   // inside the engine. See `lib/redstone-auto-bridge.ts`.
   useAutoBridge();
-
-  useEffect(() => {
-    if (!isTauri() || !session) return;
-    let cancelled = false;
-    api
-      .lockStatus(session.serverUrl)
-      .then((s) => !cancelled && setLock(s))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [session]);
 
   const servers = useWorkspace((s) => s.servers);
   const sessions = useWorkspace((s) => s.sessions);
@@ -183,7 +167,6 @@ export function Workbench({
           folder: activeProject?.folder ?? "",
           resume: active.resume,
           contextWindow: active.contextWindow,
-          jiraProject: active.jiraProject,
         }
       : null;
 
@@ -274,31 +257,11 @@ export function Workbench({
           <button
             type="button"
             onClick={() => void api.openSettings()}
-            aria-label={lock?.locked ? "Settings (app lock armed)" : "Settings"}
-            title={
-              lock?.locked
-                ? "Settings — accounts, your Claude credential, and the app lock (armed)"
-                : "Settings — accounts, the app lock, and your Claude credential"
-            }
+            aria-label="Settings"
+            title="Settings — accounts and your Claude credential"
             className="title-cog inline-flex items-center gap-1"
             style={{ height: 22 }}
           >
-            {lock?.locked && (
-              <svg
-                width="9"
-                height="9"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="square"
-                strokeLinejoin="miter"
-                aria-hidden="true"
-              >
-                <rect x="4" y="11" width="16" height="10" />
-                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-              </svg>
-            )}
             <svg
               width="15"
               height="15"
@@ -504,20 +467,6 @@ export function Workbench({
       <ErrorBoundary label="New" onReset={() => setNewMode(null)}>
         <WorkspaceNewSessionLayer mode={newMode} onClose={() => setNewMode(null)} />
       </ErrorBoundary>
-
-      <AnimatePresence>
-        {signInOpen && (
-          <ErrorBoundary label="Sign in" onReset={() => setSignInOpen(false)}>
-            <SignIn
-              onClose={() => setSignInOpen(false)}
-              onSignedIn={(next) => {
-                onSession(next);
-                setSignInOpen(false);
-              }}
-            />
-          </ErrorBoundary>
-        )}
-      </AnimatePresence>
     </>
   );
 }

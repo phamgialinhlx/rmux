@@ -466,8 +466,25 @@ pub fn should_act(seen_at: u64, bound_since: u64, last_switch: Option<u64>, now:
 /// Launch flags that are a property of the *session* and survive a switch.
 /// Everything else after `claude` — a positional first prompt above all — is
 /// dropped: resuming with the original prompt would send it a second time.
-const KEPT_SWITCHES: &[&str] = &["--dangerously-skip-permissions", "--verbose"];
-const KEPT_WITH_VALUE: &[&str] = &["--model", "--permission-mode", "--add-dir", "--settings"];
+///
+/// A role's flags (`rmux spawn --role`) are session properties too: a resumed
+/// role must still be that role. rmux writes the variadic ones (`--tools`, …)
+/// as a single comma-joined value, so each takes exactly one word here, and
+/// their order is kept — `--append-system-prompt-file` stays last.
+const KEPT_SWITCHES: &[&str] = &["--dangerously-skip-permissions", "--verbose", "--strict-mcp-config"];
+const KEPT_WITH_VALUE: &[&str] = &[
+    "--model",
+    "--permission-mode",
+    "--add-dir",
+    "--settings",
+    "--tools",
+    "--disallowedTools",
+    "--allowedTools",
+    "--mcp-config",
+    "--plugin-dir",
+    "--append-system-prompt",
+    "--append-system-prompt-file",
+];
 
 /// The line a switched session is relaunched with: the same rendering
 /// assignments and session flags, plus `--resume <conversation>` (or
@@ -506,6 +523,57 @@ pub fn resume_line(line: &str, conversation: Option<&str>) -> Option<String> {
         }
     }
     Some(out.join(" "))
+}
+
+/// The line to resume a conversation of any agent rmux runs, from a line that
+/// launched one: the same environment assignments and session flags, on
+/// `conversation`, without the first prompt (resuming with it would send it a
+/// second time). `None` for a line that is not a recognisable launch of that
+/// agent — refused rather than guessed at.
+///
+/// - Claude: [`resume_line`].
+/// - Codex: `codex resume <id> <flags>` (its `resume` takes the same flags).
+/// - pi: `pi <flags> --session-id <id>`.
+pub fn resume_for(kind: &str, line: &str, conversation: &str) -> Option<String> {
+    match kind {
+        "claude" => resume_line(line, Some(conversation)),
+        "codex" | "pi" => {
+            let words = shell_words(line)?;
+            let at = words.iter().position(|w| w == kind || w.ends_with(&format!("/{kind}")))?;
+            if words[..at].iter().any(|w| !is_assignment(w)) {
+                return None;
+            }
+            let mut out: Vec<String> = words[..at].iter().map(|w| quote_assignment(w)).collect();
+            out.push(rmux_transport::shell_quote(&words[at]));
+            if kind == "codex" {
+                out.push("resume".to_owned());
+                out.push(rmux_transport::shell_quote(conversation));
+            }
+            let mut rest = words[at + 1..].iter().peekable();
+            while let Some(w) = rest.next() {
+                match w.as_str() {
+                    // Everything after `--` is the first prompt.
+                    "--" => break,
+                    "resume" if kind == "codex" => {
+                        if rest.peek().is_some_and(|n| *n == "--") {
+                            rest.next();
+                        }
+                        rest.next();
+                    }
+                    "--session-id" if kind == "pi" => {
+                        rest.next();
+                    }
+                    _ => out.push(rmux_transport::shell_quote(w)),
+                }
+            }
+            if kind == "pi" {
+                out.push("--session-id".to_owned());
+                out.push(rmux_transport::shell_quote(conversation));
+            }
+            Some(out.join(" "))
+        }
+        _ => None,
+    }
 }
 
 fn is_assignment(word: &str) -> bool {
@@ -912,5 +980,26 @@ mod tests {
         let log = log_append(log, FallbackRecord { at: NOW + LOG_MAX_AGE_SECS + 500, ..Default::default() }, NOW + LOG_MAX_AGE_SECS + 500);
         assert!(log.switches.iter().all(|r| r.at + LOG_MAX_AGE_SECS >= NOW + LOG_MAX_AGE_SECS + 500));
         assert_eq!(log.version, LOG_VERSION);
+    }
+
+    #[test]
+    fn every_agent_resumes_on_the_recorded_conversation() {
+        // A role's flags survive, in order; the first prompt does not.
+        let line = "CLAUDE_CODE_NO_FLICKER=1 claude --tools Read,Grep --model sonnet --append-system-prompt-file /h/.rmux/roles/.prompts/qa-1.md 'go'";
+        assert_eq!(
+            resume_for("claude", line, "c-1").unwrap(),
+            "CLAUDE_CODE_NO_FLICKER=1 claude --resume c-1 --tools Read,Grep --model sonnet --append-system-prompt-file /h/.rmux/roles/.prompts/qa-1.md"
+        );
+        assert_eq!(
+            resume_for("codex", "codex resume old -m gpt-5 --dangerously-bypass-approvals-and-sandbox -- 'do it'", "0199-x").unwrap(),
+            "codex resume 0199-x -m gpt-5 --dangerously-bypass-approvals-and-sandbox"
+        );
+        assert_eq!(resume_for("codex", "codex -m gpt-5", "0199-x").unwrap(), "codex resume 0199-x -m gpt-5");
+        assert_eq!(
+            resume_for("pi", "pi --tui-mode regular --session-id old --name qa -- 'hello'", "p-9").unwrap(),
+            "pi --tui-mode regular --name qa --session-id p-9"
+        );
+        assert!(resume_for("codex", "bash -lc codex", "x").is_none());
+        assert!(resume_for("shell", "bash", "x").is_none());
     }
 }

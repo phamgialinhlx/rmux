@@ -49,54 +49,6 @@ export type RedstoneHost = {
  * cross-site scripting bug in the webview cannot exfiltrate a session.
  */
 
-export type Account = {
-  id: string;
-  username: string;
-  displayName: string;
-  role: string;
-  photo: string | null;
-  division: string;
-  /** Only `/accounts/me` reports these; elsewhere they are false/0. */
-  hasPin: boolean;
-  hasFace: boolean;
-  faceCount: number;
-};
-
-/**
- * What the lock screen needs before anything has been proved.
- *
- * `locked` means a sealed session is stored — not that the app is unusable. With
- * the lock off, every field here is empty and the workbench opens as normal.
- */
-export type LockStatus = {
-  locked: boolean;
-  face: boolean;
-  username: string;
-  serverUrl: string;
-};
-
-/**
- * The result of opening the vault.
- *
- * `account` is null when the PIN was right but the stored Cowork session is no
- * longer usable. The app is unlocked either way — the workbench never needed an
- * account, and refusing entry over a lapsed token would strand you in the one
- * screen that gates everything.
- */
-export type Unlocked = { account: Account | null; serverUrl: string };
-
-export type ModelsStatus = {
-  installed: boolean;
-  /** Total download size, so the operator can be told before it starts. */
-  bytes: number;
-  dir: string;
-};
-
-export type SignedIn = {
-  account: Account;
-  serverUrl: string;
-};
-
 /** Which machine to run on. An absent host means the local machine. */
 export type TargetRef = {
   host?: string;
@@ -135,36 +87,6 @@ export type UplinkInfo = {
 
 export type ControlInfo = { running: boolean; handshake?: string };
 
-export type JiraTransition = { id: string; name: string; to?: string };
-
-export type JiraIssue = {
-  key: string;
-  summary: string;
-  /** Free text — a Jira admin can rename or add statuses at will. */
-  status: string;
-  /**
-   * `todo` | `inprogress` | `done`.
-   *
-   * The server already collapses Jira's `new`/`indeterminate`/`done` into these
-   * three (`mapCat`), and this is the only part of a status safe to reason
-   * about: the *names* are per-project and renameable.
-   */
-  statusCategory?: string;
-  assignee?: string | null;
-  /** Deep link into Jira itself, built server-side from the profile's base URL. */
-  url?: string;
-};
-
-export type JiraComment = { author?: string | null; created: string; bodyHtml: string };
-
-export type JiraIssueDetail = JiraIssue & {
-  /** Jira renders its own markup server-side, so this is HTML. */
-  descriptionHtml: string;
-  description: string;
-  issueType: string;
-  comments: JiraComment[];
-};
-
 export type Container = {
   id: string;
   name: string;
@@ -182,6 +104,46 @@ export type Container = {
 /** Either a list, or the reason there is not one. */
 export type DockerReport = { containers: Container[] } | { unavailable: { reason: string } };
 
+/** `rmux overview --json`: one running session, measured. */
+export type OverviewSession = {
+  session: string;
+  alias?: string | null;
+  kind: "claude" | "codex" | "pi" | "terminal";
+  status: string;
+  pid?: number | null;
+  attached: boolean;
+  ageSeconds: number;
+  /** Seconds since the agent last went idle; null while working or unknown. */
+  idleSeconds?: number | null;
+  /** Bytes, for the whole process tree. */
+  memory?: number | null;
+  cpu?: number | null;
+  cwd?: string | null;
+  hibernatable: boolean;
+  never: boolean;
+};
+
+/** `rmux overview --json`: one hibernated session. */
+export type OverviewHibernated = {
+  session: string;
+  alias?: string | null;
+  kind: "claude" | "codex" | "pi";
+  cwd?: string | null;
+  hibernatedAt: number;
+  /** What hibernating it gave back, in bytes. */
+  memory?: number | null;
+  reason: string;
+  never: boolean;
+};
+
+export type HostOverview = {
+  sessions: OverviewSession[];
+  hibernated: OverviewHibernated[];
+  auto: { afterHours?: number | null; never: string[] };
+  host: { memTotal?: number | null; memAvailable?: number | null };
+  sessionMemory: number;
+};
+
 export type AgentSession = {
   name: string;
   /** A host-side display name, if one was set. Shown instead of `name`. */
@@ -195,6 +157,8 @@ export type AgentSession = {
   /** Where the session is working, read from the host's procfs. Absent when it
    *  could not be determined — a foreign process, or a host without procfs. */
   cwd?: string | null;
+  /** Hibernated: no process; opening it resumes the conversation. */
+  hibernated?: boolean;
 };
 
 export type GitChange = {
@@ -231,6 +195,8 @@ export type HostChild = {
   profile?: string;
   /** The fallback chain it inherited. */
   chain?: string;
+  /** The role it was started as (`rmux spawn --role`). */
+  role?: string | null;
 };
 
 /** The sidebar's branch line — `git_branch`. `null` outside a work tree. */
@@ -265,19 +231,6 @@ export type GitAgainst = { kind: "working" } | { kind: "commit"; sha: string };
 
 export type ForwardState = "local" | "starting" | "active" | "failed" | "stopped";
 export type Forward = { port: number; state: ForwardState; error?: string };
-
-export type JiraProfile = { name: string; baseUrl: string; email: string | null };
-export type JiraProject = { key: string; name: string };
-
-export type JiraStart = { ok: boolean; authUrl: string; state: string };
-
-export type AuthConfig = {
-  redstone: boolean;
-  issuer: string | null;
-  accounts: boolean;
-  jira: boolean;
-  orgName: string | null;
-};
 
 /**
  * An IPC failure, carrying whether the UI should drop to the login screen.
@@ -714,29 +667,6 @@ export type MoshServerStatus = {
 };
 
 export const api = {
-  authConfig: (serverUrl: string) => call<AuthConfig>("auth_config", { serverUrl }),
-
-  signIn: (serverUrl: string, username: string, password: string) =>
-    call<SignedIn>("sign_in", { serverUrl, username, password }),
-
-  /** Returns null when nothing is stored — the ordinary first-run case. */
-  resumeSession: (serverUrl: string) =>
-    call<SignedIn | null>("resume_session", { serverUrl }),
-
-  /**
-   * Sign out, forgetting the stored session and this machine's face pairing.
-   *
-   * `serverUrl` matters only when signing out from the lock screen: nothing has
-   * been restored at that point, so Rust has no server to clear unless it is
-   * told which one.
-   */
-  signOut: (serverUrl?: string) => call<void>("sign_out", { serverUrl }),
-
-  /** Begin a Jira sign-in: returns a URL to open and a state to poll on. */
-  jiraStart: (serverUrl: string) => call<JiraStart>("jira_start", { serverUrl }),
-  /** `null` until the operator finishes in the browser. */
-  jiraPoll: (serverUrl: string, state: string) =>
-    call<SignedIn | null>("jira_poll", { serverUrl, state }),
   openExternal: (url: string) => call<void>("open_external", { url }),
 
   /* Updates (desktop only; `src-tauri/src/updates.rs`). The webview never
@@ -907,24 +837,6 @@ export const api = {
     call<ThemeState>("theme_set_auto", { autoSwitch, lightName, darkName }),
   themeDelete: (name: string) => call<ThemeState>("theme_delete", { name }),
 
-  jiraProfiles: () => call<JiraProfile[]>("jira_profiles"),
-  jiraProjects: (profile: string) => call<JiraProject[]>("jira_projects", { profile }),
-  /** The signed-in account's assigned issues. Server-side route: /agency/missions. */
-  jiraMissions: () => call<JiraIssue[]>("jira_missions"),
-  jiraMission: (key: string) => call<JiraIssueDetail>("jira_mission", { key }),
-  /** The moves this issue's workflow permits *right now* — asked, never assumed. */
-  jiraTransitions: (key: string) => call<JiraTransition[]>("jira_transitions", { key }),
-  jiraTransition: (key: string, transition: string) =>
-    call<void>("jira_transition", { key, transition }),
-  jiraComment: (key: string, body: string) => call<void>("jira_comment", { key, body }),
-  /**
-   * Create a task. Assignee and sprint are the *server's* decision — it assigns
-   * to the calling account's own Jira user and discovers the project's active
-   * sprint, so the app never has to know either.
-   */
-  jiraCreate: (project: string, summary: string) =>
-    call<JiraIssue>("jira_create", { project, summary }),
-
   // --- the Claude credential ------------------------------------------------
   //
   // Driving the real `claude setup-token` in a pty rather than reimplementing
@@ -937,29 +849,6 @@ export const api = {
   claudeLoginSubmit: (code: string) =>
     call<ClaudeAccount>("claude_login_submit", { code }),
   claudeLoginCancel: () => call<void>("claude_login_cancel"),
-
-  // --- the app lock ---------------------------------------------------------
-  //
-  // The PIN never comes back down from Rust and neither does the device secret.
-  // This side hands *up* a PIN or a face descriptor and gets back an account.
-
-  lockStatus: (serverUrl: string) => call<LockStatus>("lock_status", { serverUrl }),
-  lockEnable: (pin: string, face: boolean) =>
-    call<LockStatus>("lock_enable", { request: { pin, face } }),
-  lockDisable: (pin: string) => call<void>("lock_disable", { pin }),
-  lockUnlock: (serverUrl: string, pin: string) =>
-    call<Unlocked>("lock_unlock", { serverUrl, pin }),
-  /** Takes 128 floats. The camera frame itself never leaves the webview. */
-  lockUnlockFace: (serverUrl: string, descriptor: number[]) =>
-    call<Unlocked>("lock_unlock_face", { serverUrl, descriptor }),
-  /** Omit the descriptor to trust this machine against an already-enrolled face. */
-  faceEnroll: (descriptor?: number[]) => call<void>("face_enroll", { descriptor }),
-  faceStatus: () => call<Account>("face_status"),
-
-  faceModelsStatus: () => call<ModelsStatus>("face_models_status"),
-  faceModelsInstall: () => call<ModelsStatus>("face_models_install"),
-  /** One model file as base64. Delivered over IPC rather than fetched. */
-  faceModelFile: (name: string) => call<string>("face_model_file", { name }),
 
   fsList: (target: TargetRef, path: string) =>
     call<DirEntry[]>("fs_list", { target, path }),
@@ -1273,6 +1162,26 @@ export const api = {
    * session and how every client reattaches, so changing it would orphan running
    * work.
    */
+  /** Send every model profile (named, with its credentials) to a server's agent,
+   *  so roles and `rmux spawn --profile NAME` there can use any of them. Coding
+   *  agents create and start roles themselves through the `rmux` CLI. */
+  modelProfileSync: (target: TargetRef) => call<number>("model_profile_sync", { target }),
+  /** Every session on a host, measured, plus the hibernated ones (`rmux overview`). */
+  hostOverview: (target: TargetRef) => call<HostOverview>("host_overview", { target }),
+  /** End a session's agent to free memory, keeping its conversation. `force`
+   *  when a window is attached; `restart` when a wake follows at once. */
+  sessionHibernate: (target: TargetRef, session: string, opts?: { force?: boolean; reason?: "manual" | "restart" }) =>
+    call<unknown>("session_hibernate", { target, session, force: !!opts?.force, reason: opts?.reason }),
+  /** The host's hibernated sessions — cheap; what the rail mirrors. */
+  hostHibernated: (target: TargetRef) => call<{ hibernated: { name: string }[] }>("host_hibernated", { target }),
+  /** Bring a hibernated session back without opening it. */
+  sessionWake: (target: TargetRef, session: string) => call<unknown>("session_wake", { target, session }),
+  /** Auto-hibernate idle sessions after `afterHours`; `null` turns it off. */
+  hibernateAuto: (target: TargetRef, afterHours: number | null) =>
+    call<unknown>("hibernate_auto", { target, afterHours }),
+  /** Keep (or stop keeping) one session out of auto-hibernation. */
+  hibernateNever: (target: TargetRef, session: string, never: boolean) =>
+    call<unknown>("hibernate_never", { target, session, never }),
   serverAlias: (target: TargetRef, key: string, alias: string) =>
     call<void>("server_alias", { target, key, alias }),
 
@@ -1281,4 +1190,32 @@ export const api = {
   claudeAccountForget: () => call<ClaudeAccount>("claude_account_forget"),
   claudeLoginCommand: (target: TargetRef) => call<string>("claude_login_command", { target }),
   claudeUsageReport: (days?: number) => call<UsageReport>("claude_usage_report", { days }),
+};
+
+/* ───────────────────────────── web sync (desktop → rmux-web) ─────────────────────────────
+ * Desktop-only commands (`Web::No`, `crates/rmux-app/src/web_sync.rs`) that keep
+ * a web host's copy of this workspace, its model profiles and its SSH reach up
+ * to date. Driven by `web-sync.ts`; nothing else should call them. */
+
+/** One server's outcome of `web_sync_authorize`, in the order the servers were sent. */
+export type WebSyncAuthorizeResult = {
+  /** The server's label (`user@alias`). */
+  server: string;
+  ok: boolean;
+  /** Deliberately not attempted (the web host itself, a Windows server, this machine). */
+  skipped?: boolean;
+  error?: string;
+};
+
+export const webSyncApi = {
+  /** Does rmux-web live on this server (`~/.rmux-web/token` exists)? The token is never read. */
+  webHostProbe: (target: TargetRef) => call<boolean>("web_host_probe", { target }),
+  /** Write the sync document (`web-sync-model.ts`) to the web host, over stdin. */
+  webSyncPush: (target: TargetRef, doc: unknown) => call<void>("web_sync_push", { target, doc }),
+  /** Deliver this desktop's model-profile store into the web host's secret store.
+   *  `false` when the desktop has no profiles (nothing is written). */
+  webSyncProfiles: (target: TargetRef) => call<boolean>("web_sync_profiles", { target }),
+  /** Let the web host's own key into each server and export their ssh settings to it. */
+  webSyncAuthorize: (webTarget: TargetRef, servers: TargetRef[]) =>
+    call<WebSyncAuthorizeResult[]>("web_sync_authorize", { webTarget, servers }),
 };

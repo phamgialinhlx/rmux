@@ -7,10 +7,13 @@ import { reattachName } from "./workspace-model";
 const DELAY_MS = 8000;
 
 /**
- * Once per app run, write the names given on this desktop to each host that
- * does not know them yet — see `aliasesToPublish`.
+ * Once per app run, bring each server up to date with this desktop:
  *
- * Only servers with at least one renamed session are asked, one listing each.
+ * - every model profile is delivered (named) to its agent — roles need them;
+ * - the names given on this desktop are written to hosts that do not know
+ *   them yet — see `aliasesToPublish`. Only servers with renamed sessions are
+ *   listed for that, one listing each.
+ *
  * Every failure is silent: the names are cosmetic, an offline host is normal,
  * and a rename made from here on writes its own alias anyway.
  */
@@ -22,6 +25,10 @@ export function startAliasSync(): () => void {
     const ws = useWorkspace.getState();
     for (const server of ws.servers) {
       if (stopped) return;
+      // Every model profile, so roles (`.rmux/roles`, `profile: …`) and
+      // `rmux spawn --profile NAME` on that host can use any of them. The
+      // operator chose to sync credentials to their servers.
+      await api.modelProfileSync(server.target).catch(() => {});
       const local = ws.sessions
         .filter((s) => s.renamed && ws.serverOf(s.id)?.id === server.id)
         .map((s) => ({ id: s.id, name: s.name, renamed: s.renamed, key: reattachName(s) }));

@@ -27,7 +27,7 @@ const v2: PersistedV2 = {
   sessions: [
     { id: "s1", name: "api", target: { host: "prod" }, folder: "/home/me/api", resume: "conv-1", skipPermissions: true },
     { id: "s2", name: "api 2", target: { host: "prod" }, folder: "/home/me/api", modelProfile: "glm" },
-    { id: "s3", name: "web", target: { host: "prod" }, folder: "/home/me/web", jiraProject: "RMX" },
+    { id: "s3", name: "web", target: { host: "prod" }, folder: "/home/me/web" },
     { id: "s4", name: "api as root", target: { host: "prod", user: "root" }, folder: "/home/me/api" },
     { id: "s5", name: "local scratch", target: {}, folder: "/tmp/scratch" },
   ],

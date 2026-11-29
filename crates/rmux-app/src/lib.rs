@@ -36,6 +36,7 @@ pub mod claude_status;
 pub mod codex;
 pub mod commands;
 pub mod dsh;
+pub mod file_secrets;
 pub mod files;
 pub mod git;
 pub mod metrics;
@@ -46,6 +47,7 @@ pub mod services;
 pub mod ssh_keys;
 pub mod target;
 pub mod terminal;
+pub mod web_sync;
 pub mod worktree;
 
 pub use ctx::Ctx;
@@ -75,5 +77,6 @@ pub fn registry() -> Registry {
     model_profile::register(&mut r);
     claude_account::register(&mut r);
     dsh::register(&mut r);
+    web_sync::register(&mut r);
     r
 }

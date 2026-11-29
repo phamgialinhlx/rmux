@@ -31,6 +31,7 @@
 //!    makes the TUI treat the whole thing as one bracketed chunk and swallow the
 //!    newline, so the message sits in the composer, typed but never sent.
 
+pub mod claude_settings;
 pub mod codex;
 pub mod env_kind;
 pub mod fallback;

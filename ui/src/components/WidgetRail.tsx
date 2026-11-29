@@ -9,7 +9,6 @@ import { Clock } from "./widgets/Clock";
 import { Note } from "./widgets/Note";
 import { SentPrompts } from "./widgets/SentPrompts";
 import { Uplink } from "./widgets/Uplink";
-import { JiraProgress } from "./widgets/JiraProgress";
 
 import {
   api,
@@ -41,7 +40,6 @@ export type Active = {
   folder: string;
   resume?: string;
   contextWindow?: number;
-  jiraProject?: string;
 };
 
 /**
@@ -522,7 +520,7 @@ function SessionWidget({
  * widget added after someone first dragged one is invisible to them forever,
  * with nothing to suggest why.
  */
-const INSTRUMENTS = ["clock", "goals", "host", "processes", "uplink", "usage", "sent", "jira", "note", "session"] as const;
+const INSTRUMENTS = ["clock", "goals", "host", "processes", "uplink", "usage", "sent", "note", "session"] as const;
 type InstrumentId = (typeof INSTRUMENTS)[number];
 
 const ORDER_KEY = "rmux.widgetRail.order";
@@ -653,12 +651,6 @@ function Instrument({
         return <ProcessesWidget target={session.target} host={host} onDragStart={start} />;
       case "usage":
         return <UsageWidget session={session} onDragStart={start} />;
-      case "jira":
-        return session.jiraProject ? (
-          <Widget title={`JIRA · ${session.jiraProject}`} onDragStart={start}>
-            <JiraProgress project={session.jiraProject} sessionId={session.id} />
-          </Widget>
-        ) : null;
       case "uplink":
         return (
           <Widget title="UPLINK" onDragStart={start}>
@@ -791,7 +783,6 @@ const LABELS: Record<InstrumentId, string> = {
   processes: "TOP PROCESSES",
   uplink: "UPLINK",
   usage: "TOKEN SPEND",
-  jira: "JIRA",
   sent: "SENT",
   note: "NOTE",
   session: "SESSION",

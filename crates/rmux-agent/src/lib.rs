@@ -27,6 +27,8 @@ pub mod ipc;
 pub mod orchestrate;
 pub mod protocol;
 pub mod provision;
+pub mod roles;
+pub mod hibernate;
 pub mod servers;
 pub mod session_env;
 pub mod status;

@@ -276,6 +276,10 @@ pub async fn claude_start(
     // runs over is a property of that work, and a pane that restarts must come
     // back the way it was launched.
     low_latency: Option<bool>,
+    // The role (`.rmux/roles/<name>.md`) a coding agent started this session
+    // as. Re-read on every start, so a restart keeps the role's instructions,
+    // tools and model — and picks up edits to its file.
+    role: Option<String>,
     cols: u16,
     rows: u16,
     output: Arc<dyn Sink>,
@@ -296,11 +300,23 @@ pub async fn claude_start(
     // One argument list for both launch paths. They had drifted apart once
     // already — the agent path missed the rendering flags — so anything that
     // affects how Claude starts is built here and used by both.
-    let args: Vec<String> = if skip_permissions.unwrap_or(false) {
+    let mut args: Vec<String> = if skip_permissions.unwrap_or(false) {
         vec!["--dangerously-skip-permissions".to_owned()]
     } else {
         Vec::new()
     };
+    // A role's flags go last: they end with a single-value option, so nothing
+    // after them can be swallowed by `--tools`' variadic list.
+    if let Some(role) = role.as_deref().filter(|r| !r.is_empty()) {
+        // Not fatal: this same call reattaches to a session that is still
+        // running, and a role file deleted or broken since must not lock the
+        // operator out of live work. A fresh start then runs without the role,
+        // and the log says why.
+        match crate::services::role_launch(ctx, &target, role, cwd.as_deref(), "claude").await {
+            Ok(launch) => args.extend(launch.args),
+            Err(e) => tracing::warn!("starting without role {role}: {e}"),
+        }
+    }
 
     // Hand the stored Claude account to this host's agent first, so the session
     // starts already signed in. No-op when nothing is stored.
@@ -757,6 +773,8 @@ pub struct ClaudeStartArgs {
     pub active_profile: Option<String>,
     #[serde(default)]
     pub low_latency: Option<bool>,
+    #[serde(default)]
+    pub role: Option<String>,
     pub cols: u16,
     pub rows: u16,
     pub output: String,
@@ -863,6 +881,7 @@ pub fn register(r: &mut Registry) {
             a.model_profile,
             a.active_profile,
             a.low_latency,
+            a.role,
             a.cols,
             a.rows,
             output,

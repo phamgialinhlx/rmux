@@ -123,9 +123,44 @@ export function ingestChildren(serverId: ServerId, children: readonly HostChild[
   if (plan.seen.length) next[serverId] = plan.seen;
   else delete next[serverId];
   saveSeen(next);
-  endedByServer.set(serverId, endedChildren(serverId, children, useWorkspace.getState()));
+  const endedNow = endedChildren(serverId, children, useWorkspace.getState());
+  endedByServer.set(serverId, endedNow);
   publishEnded();
+  closeEnded(serverId, endedNow);
   return adopted;
+}
+
+/**
+ * Children the host has stopped listing on two polls in a row, per server.
+ *
+ * **An ended child's pane closes by itself.** It used to stay, with a strip
+ * offering CLOSE, on the reasoning that nothing should move under the
+ * operator's hands. In practice the parent agent closes its children when it
+ * is done with them (`rmux close`), and the operator asked for those panes to
+ * go too rather than collecting dead "ended on the host" panes to dismiss one by
+ * one. The strip still shows for the poll in between.
+ *
+ * - **Detach, never kill.** The session has already ended there; `detachSession`
+ *   carries no target and no session name, so nothing here can end work.
+ * - **Two polls, not one.** A single empty or short read (a host mid-write of
+ *   `children.json`, a reconnect) must not close live panes. A child that comes
+ *   back on the next read is forgotten.
+ * - Its id stays in the seen list, so it is not adopted again.
+ */
+const endedOnce = new Map<ServerId, Set<string>>();
+
+function closeEnded(serverId: ServerId, endedNow: readonly string[]) {
+  const before = endedOnce.get(serverId) ?? new Set<string>();
+  const confirmed = endedNow.filter((id) => before.has(id));
+  endedOnce.set(serverId, new Set(endedNow.filter((id) => !before.has(id))));
+  if (!confirmed.length) return;
+  const { detachSession } = useWorkspace.getState();
+  for (const id of confirmed) detachSession(id);
+  endedByServer.set(
+    serverId,
+    endedNow.filter((id) => !confirmed.includes(id)),
+  );
+  publishEnded();
 }
 
 function serverHasLiveHandle(serverId: ServerId): boolean {

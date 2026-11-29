@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { dayKey, daySummary, record } from "../lib/activity";
 import { DayBars, GoalRing, HourClock, SessionSplit, StreakGrid } from "../components/ProgressCharts";
-import { JiraToday } from "../components/JiraToday";
 import {
   buildDashboard,
   clock,
@@ -284,15 +283,6 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
               )}
             </Card>
           </section>
-
-          {/* ── jira ──────────────────────────────────────────────────────── */}
-          <JiraToday
-            sessions={named}
-            onOpen={(id) => {
-              activate(id);
-              onClose();
-            }}
-          />
 
           {/* ── per session ───────────────────────────────────────────────── */}
           <section className="flex flex-col gap-2">

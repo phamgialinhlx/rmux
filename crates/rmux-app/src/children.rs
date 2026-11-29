@@ -54,6 +54,10 @@ pub struct Child {
     /// The fallback chain it inherited, when any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chain: Option<String>,
+    /// The role it was started as (`rmux spawn --role`), so a restart from
+    /// the UI starts it as that role again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 /// Resolve home and read the file in one round trip.
@@ -110,6 +114,7 @@ pub fn parse_children(raw: &str) -> Vec<Child> {
             created_at: row.get("createdAt").and_then(Value::as_i64).unwrap_or(0),
             profile: text(row, "profile"),
             chain: text(row, "chain"),
+            role: text(row, "role"),
             session,
             parent,
             kind,

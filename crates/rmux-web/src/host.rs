@@ -3,26 +3,38 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rmux_app::file_secrets::FileSecrets;
 use rmux_app::{Host, SecretStore};
 
 use crate::conns::Conns;
 
 /// The shell around rmux-app's commands when there is no desktop: plain
-/// directories, events broadcast over every WebSocket, and **no secret store**.
+/// directories, events broadcast over every WebSocket, and a **file-backed**
+/// secret store.
 ///
-/// `secrets()` is `None` on purpose. A headless host has no keychain, and a
-/// command that needs a credential must say so (`Host::secrets` docs) rather
-/// than be handed a plaintext file that looks like one.
+/// `secrets()` used to be `None` on purpose — a headless host has no keychain,
+/// and a plaintext file that *looks* like one invites treating it as one. So the
+/// web UI had no model profiles at all. The operator has since decided the web
+/// host should run every profile the desktop has, credentials included, which
+/// the desktop delivers (`rmux_app::web_sync`). They are kept in
+/// `<data dir>/secrets.json` under the rules every other credential file in rmux
+/// follows: `0700` directory, `0600` file with the mode set before any content
+/// is written, temp-then-rename, and a group- or world-readable file **refused**
+/// rather than used ([`FileSecrets`]). It is not a keychain and does not claim
+/// to be: anyone who can read this account's files can read it, exactly as they
+/// can read `~/.rmux-web/token`.
 pub struct WebHost {
     resource_dir: Option<PathBuf>,
     data_dir: PathBuf,
     cache_dir: PathBuf,
     conns: Arc<Conns>,
+    secrets: FileSecrets,
 }
 
 impl WebHost {
     pub fn new(resource_dir: Option<PathBuf>, data_dir: PathBuf, cache_dir: PathBuf, conns: Arc<Conns>) -> Self {
-        Self { resource_dir, data_dir, cache_dir, conns }
+        let secrets = FileSecrets::in_dir(&data_dir);
+        Self { resource_dir, data_dir, cache_dir, conns, secrets }
     }
 }
 
@@ -46,7 +58,7 @@ impl Host for WebHost {
     }
 
     fn secrets(&self) -> Option<&dyn SecretStore> {
-        None
+        Some(&self.secrets)
     }
 }
 

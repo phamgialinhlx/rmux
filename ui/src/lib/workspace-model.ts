@@ -138,6 +138,29 @@ export type SessionV3 = {
    */
   lowLatency?: boolean;
 
+  /**
+   * The role (`<project>/.rmux/roles/<name>.md`) a coding agent started this
+   * session as, with `rmux spawn --role`. Roles are created and started by
+   * agents through the CLI, never from the UI; the app only keeps the name so
+   * that restarting the session — to apply a changed model profile — starts it
+   * as the same role again (the host re-reads the file, so edits apply too).
+   */
+  role?: string;
+
+  /**
+   * Hibernated on its host: the agent's process was ended to free memory and
+   * the host keeps the conversation (`rmux hibernate`). The pane shows WAKE
+   * instead of a terminal, and opening the session wakes it — resumed on the
+   * same conversation. Mirrored from the host by `hibernate-watch.ts`.
+   */
+  hibernated?: boolean;
+  /**
+   * Bumped to start the pane afresh — after a RESTART or a wake. The pane is
+   * keyed by it, so a new value remounts the terminal and starts the agent
+   * instead of reattaching to a process that has gone.
+   */
+  wakes?: number;
+
   // ── claude-only ──────────────────────────────────────────────────────────
   resume?: string;
   fullscreen?: boolean;
@@ -151,7 +174,6 @@ export type SessionV3 = {
    */
   activeProfile?: string;
   claudeAccount?: string;
-  jiraProject?: string;
   contextWindow?: number;
 
   // ── codex-only ───────────────────────────────────────────────────────────
@@ -339,7 +361,6 @@ export type PersistedV2 = {
     skipPermissions?: boolean;
     modelProfile?: string;
     claudeAccount?: string;
-    jiraProject?: string;
     contextWindow?: number;
   }>;
   activeSession: string | null;
@@ -403,7 +424,6 @@ export function migrateV2toV3(v2: PersistedV2): PersistedV3 {
       skipPermissions: s.skipPermissions,
       modelProfile: s.modelProfile,
       claudeAccount: s.claudeAccount,
-      jiraProject: s.jiraProject,
       contextWindow: s.contextWindow,
     });
   }

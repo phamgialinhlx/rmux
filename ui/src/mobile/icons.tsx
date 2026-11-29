@@ -49,3 +49,35 @@ export const DownIcon = ({ size = 16 }: P) => (
     <path d="M12 5v14M5 12l7 7 7-7" />
   </svg>
 );
+export const PlusIcon = ({ size = 22 }: P) => (
+  <svg {...base(size)}>
+    <path d="M12 5v14M5 12h14" />
+  </svg>
+);
+export const MoreIcon = ({ size = 22 }: P) => (
+  <svg {...base(size)}>
+    <circle cx="5" cy="12" r="1.2" />
+    <circle cx="12" cy="12" r="1.2" />
+    <circle cx="19" cy="12" r="1.2" />
+  </svg>
+);
+export const CloseIcon = ({ size = 22 }: P) => (
+  <svg {...base(size)}>
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>
+);
+export const FolderIcon = ({ size = 18 }: P) => (
+  <svg {...base(size)}>
+    <path d="M3 7h6l2 2h10v10H3z" />
+  </svg>
+);
+export const UpIcon = ({ size = 18 }: P) => (
+  <svg {...base(size)}>
+    <path d="M12 19V5M5 12l7-7 7 7" />
+  </svg>
+);
+export const PowerIcon = ({ size = 18 }: P) => (
+  <svg {...base(size)}>
+    <path d="M12 3v8M7.05 6.05a7 7 0 109.9 0" />
+  </svg>
+);
