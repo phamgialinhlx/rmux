@@ -11,6 +11,7 @@ import { AlertStack } from "../components/AlertStack";
 import { TitleBar, TITLE_BAR_HEIGHT } from "../components/TitleBar";
 import { SavedViews } from "../components/SavedViews";
 import { TransfersControl } from "../components/Transfers";
+import { SyncControl } from "../components/SyncControl";
 import { UpdateStrip } from "../components/UpdateStrip";
 import { visibleLeaves } from "../lib/layout-tree";
 import { readHandsFree, useHandsFree, writeHandsFree } from "../lib/hands-free";
@@ -27,6 +28,8 @@ import { startStatusWatch } from "../lib/status-watch";
 import { startChildrenWatch } from "../lib/children-watch";
 import { startAliasSync } from "../lib/alias-watch";
 import { startWebSync } from "../lib/web-sync";
+import { startWebViewSync } from "../lib/web-view-sync";
+import { startSessionHistory } from "../lib/session-history";
 import { useAutoBridge } from "../lib/redstone-auto-bridge";
 import { api } from "../lib/api";
 import { Dashboard } from "./Dashboard";
@@ -52,6 +55,14 @@ export function Workbench() {
   // phone lists what was started here. Desktop and primary window only; see
   // `lib/web-sync.ts`.
   useEffect(() => startWebSync(), []);
+  // The mirror image, for this bundle opened in a *browser*: pull `/api/sync`
+  // and merge it, so the host's current projects and sessions show even though
+  // the one-time `/api/seed` froze localStorage. Browser only; a no-op on the
+  // Tauri desktop (which pushes instead). See `lib/web-view-sync.ts`.
+  useEffect(() => startWebViewSync(), []);
+  // Track visited sessions so Option+↑ / Option+↓ step back and forth through
+  // them (depth 15). See `lib/session-history.ts`.
+  useEffect(() => startSessionHistory(), []);
   // One watcher for the whole app: attention is singular, so counting it per
   // pane would credit every mounted session at once. See `lib/attention.ts`.
   useEffect(() => startAttentionWatch(), []);
@@ -417,6 +428,8 @@ export function Workbench() {
             </button>
 
             <TransfersControl />
+
+            <SyncControl />
 
             <div className="flex items-center gap-1">
               <SavedViews />

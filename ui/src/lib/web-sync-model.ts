@@ -100,3 +100,33 @@ export function buildSyncDoc(pool: SyncPool, webServerId: ServerId, from: string
 export function syncFingerprint(doc: SyncDoc): string {
   return JSON.stringify({ ...doc, pushedAt: 0 });
 }
+
+/**
+ * The inverse of [`buildSyncDoc`]'s web-host rewrite, for a **second desktop**
+ * pulling the hub's merged workspace.
+ *
+ * Every desktop that syncs to the same web host rewrote that host's server to
+ * `"local"` (so a phone *on* the host reads it as itself). A second desktop
+ * reaches that host as an ordinary server with its own id, so before it can fold
+ * the pulled document into its workspace it must map `"local"` back to that
+ * server's real id and re-derive the project ids that followed — otherwise the
+ * hub's projects would land under a phantom `"local"` server the desktop cannot
+ * open. Servers/sessions on *other* hosts pass through unchanged; their ids
+ * already match across the operator's machines.
+ */
+export function absorbPeerDoc(doc: SyncDoc, webServerId: ServerId): SyncDoc {
+  if (webServerId === LOCAL) return doc; // nothing to reverse
+  const servers: SyncServer[] = doc.servers.map((s) => (s.id === LOCAL ? { ...s, id: webServerId } : s));
+  const renamed = new Map<string, string>();
+  const projects: Project[] = doc.projects.map((p) => {
+    if (p.serverId !== LOCAL) return p;
+    const id = projectId(webServerId, p.folder);
+    renamed.set(p.id, id);
+    return { ...p, id, serverId: webServerId };
+  });
+  const sessions: SessionV3[] = doc.sessions.map((s) => {
+    const moved = renamed.get(s.projectId);
+    return moved ? { ...s, projectId: moved } : s;
+  });
+  return { ...doc, servers, projects, sessions };
+}

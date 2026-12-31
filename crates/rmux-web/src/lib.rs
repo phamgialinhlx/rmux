@@ -36,6 +36,7 @@ pub mod host;
 mod files;
 mod seed;
 mod sync;
+mod sync_merge;
 mod ui;
 
 use std::net::SocketAddr;
@@ -395,9 +396,10 @@ mod tests {
         (status, cache, String::from_utf8_lossy(&body).into_owned())
     }
 
-    /// `/api/sync`: 404 with no file, the document with `no-store` once the
-    /// desktop has pushed one, a 500 for a malformed or unversioned file, and
-    /// nothing at all without auth.
+    /// `/api/sync`: 404 with no file, the merged document with `no-store` once a
+    /// desktop has pushed one, a malformed or unversioned device file *skipped*
+    /// (one device must not blank the others) so a lone bad file reads as 404,
+    /// and nothing at all without auth.
     #[tokio::test]
     async fn sync_serves_the_pushed_document() {
         let dir = tempfile::tempdir().unwrap();
@@ -424,9 +426,24 @@ mod tests {
         let wrong = ("authorization", "Bearer not-the-token-at-all".to_owned());
         assert_eq!(get_sync(&r, &[wrong]).await.0, 401);
 
+        // A malformed or wrong-version device file is skipped, not fatal: with
+        // only a bad file present there is nothing valid to merge, so 404.
         std::fs::write(&file, r#"{"version": 2}"#).unwrap();
-        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 500);
+        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 404);
         std::fs::write(&file, "not json").unwrap();
-        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 500);
+        assert_eq!(get_sync(&r, std::slice::from_ref(&bearer)).await.0, 404);
+
+        // Two device files merge instead of clobbering: a session from each.
+        std::fs::write(&file, r#"{"version":1,"pushedAt":1,"servers":[],"projects":[],"sessions":[{"id":"s1","projectId":"p","kind":"claude"}]}"#).unwrap();
+        std::fs::write(
+            dir.path().join("data").join("sync.mini.json"),
+            r#"{"version":1,"pushedAt":2,"servers":[],"projects":[],"sessions":[{"id":"s2","projectId":"p","kind":"shell"}]}"#,
+        )
+        .unwrap();
+        let (status, _, body) = get_sync(&r, std::slice::from_ref(&bearer)).await;
+        assert_eq!(status, 200);
+        let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let ids: Vec<&str> = got["sessions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["s1", "s2"], "{body}");
     }
 }

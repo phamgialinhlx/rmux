@@ -64,6 +64,12 @@ const DEBOUNCE: Duration = Duration::from_millis(40);
 /// Longest a burst is held before it is flushed anyway — a build writing
 /// continuously must not starve the tree of updates.
 const MAX_HOLD: Duration = Duration::from_millis(250);
+/// How often to re-walk the disk when the host could not watch every
+/// directory (its inotify limit). In that degraded mode the unwatched
+/// directories emit no events at all, so without this a file created in one
+/// never appears. Only runs while `watch_limited`; a fully-watched tree polls
+/// nothing.
+const POLL_WHEN_LIMITED: Duration = Duration::from_secs(5);
 
 /// Same ceiling as the grep path, and reported the same way.
 pub const SEARCH_LIMIT: usize = crate::search::LIMIT;
@@ -793,9 +799,34 @@ impl Worktree {
         let mut renames: Vec<(PathBuf, PathBuf)> = Vec::new();
         let mut rescan = false;
         loop {
-            let first = match rx.recv() {
-                Ok(WtMsg::Stop) | Err(_) => return,
-                Ok(WtMsg::Fs(res)) => res,
+            // When the host could not watch every directory (its inotify
+            // limit), changes in the unwatched ones never arrive as events — a
+            // file created there goes missing until something forces a look. In
+            // that degraded mode only, poll a full resync on a timer: it is the
+            // overflow `rescan` path on a clock rather than waiting for a kernel
+            // event that will not come. A fully-watched tree keeps blocking.
+            let first = if self.watch_limited {
+                match rx.recv_timeout(POLL_WHEN_LIMITED) {
+                    Ok(WtMsg::Stop) | Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
+                    Ok(WtMsg::Fs(res)) => res,
+                    Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                        let mut changes = Vec::new();
+                        self.resync(&[], &mut changes);
+                        for batch in changes.chunks(CHUNK) {
+                            send(
+                                &self.out,
+                                &ServerMsg::Changes { wt: self.wt, changes: batch.to_vec() },
+                                Vec::new(),
+                            );
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                match rx.recv() {
+                    Ok(WtMsg::Stop) | Err(_) => return,
+                    Ok(WtMsg::Fs(res)) => res,
+                }
             };
             collect(first, &mut dirty, &mut renames, &mut rescan);
             let started = Instant::now();

@@ -25,6 +25,9 @@ const DROP_RETRY_DELAY_MS = 1200;
 import { imagesFrom, promptFor, uploadImage } from "../lib/paste-image";
 import { FOCUS_EVENT } from "../lib/shortcuts";
 import { registerPrefixTarget } from "../lib/prefix-runtime";
+import { noteRemoteCopy, registerTerminalSelection } from "../lib/terminal-selection";
+import { SelectionContextMenu } from "./SelectionContextMenu";
+import type { MenuAt } from "./Menu";
 import { ContextMeter } from "./ContextMeter";
 import { BrowserReports } from "./BrowserReports";
 import { record } from "../lib/activity";
@@ -275,6 +278,8 @@ export function ClaudePanel({
   // instead of being sent to Claude. See lib/mouse-modes.ts.
   const mouseModes = useRef(new MouseModeTracker());
   const [selectMode, setSelectMode] = useState(false);
+  // Right-click menu for a highlighted file path — only when something is selected.
+  const [selMenu, setSelMenu] = useState<MenuAt | null>(null);
   // The header is the pane's drag handle and its menu (`PaneDrag.tsx`).
   const headerDrag = usePaneHeaderDrag();
   // Read by the terminal effect, which outlives renders (it reruns only on
@@ -374,9 +379,13 @@ export function ClaudePanel({
     // A literal prefix sent while focus is outside every terminal lands here —
     // see `registerPrefixTarget`.
     const unregister = registerPrefixTarget(sessionId, (d) => xtermRef.current?.input(d, true));
+    // Source of this session's selection, for the open/download actions on a
+    // highlighted file path (`terminal-selection.ts`).
+    const unregisterSelection = registerTerminalSelection(sessionId, () => xtermRef.current?.getSelection() ?? "");
     return () => {
       window.removeEventListener(FOCUS_EVENT, onFocus);
       unregister();
+      unregisterSelection();
     };
   }, [sessionId]);
 
@@ -441,7 +450,7 @@ export function ClaudePanel({
     // to Claude rather than selecting — hold Option (macOS) or **Shift**
     // (Windows/Linux) to select, or use SELECT in the header. Returns a
     // disposer; see the note in Terminal.tsx.
-    const clipboard = attachClipboard(xterm);
+    const clipboard = attachClipboard(xterm, (t) => noteRemoteCopy(sessionId, t));
 
     // **Restore the mouse modes this pane already observed.**
     //
@@ -1014,7 +1023,18 @@ export function ClaudePanel({
         if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
         xtermRef.current?.focus();
       }}
+      // A right-click on a highlighted path offers open/download; with nothing
+      // selected the native menu / Claude's mouse mode is left alone.
+      onContextMenu={(e) => {
+        if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
+        if (!xtermRef.current?.getSelection().trim()) return;
+        e.preventDefault();
+        setSelMenu({ x: e.clientX, y: e.clientY });
+      }}
     >
+      {selMenu && (
+        <SelectionContextMenu sessionId={sessionId} at={selMenu} onClose={() => setSelMenu(null)} />
+      )}
       <header
         {...headerDrag}
         className="flex shrink-0 items-center gap-3 border-b px-3 py-1"

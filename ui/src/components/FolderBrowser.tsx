@@ -98,6 +98,10 @@ export function FolderBrowser({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
+  // Filter the listing by name — a long directory (a home full of projects) is
+  // faster to type into than to scan. Cleared on every navigation (see `load`),
+  // because a stale needle in a new folder would hide everything.
+  const [filter, setFilter] = useState("");
   // New-folder field: `null` while closed. Its error stays until the next
   // attempt, beside the field that caused it.
   const [newName, setNewName] = useState<string | null>(null);
@@ -112,6 +116,7 @@ export function FolderBrowser({
         const listed = await api.fsList(target, next);
         setEntries(listed);
         setPath(next);
+        setFilter(""); // a fresh folder starts with a fresh search
       } catch (e) {
         // Stay where we are on failure — a permission error should not strand
         // the user in a directory they cannot see.
@@ -130,6 +135,9 @@ export function FolderBrowser({
   const folders = (entries ?? [])
     .filter((e) => e.kind === "directory" || e.kind === "symlink")
     .filter((e) => showHidden || !e.name.startsWith("."));
+
+  const needle = filter.trim().toLowerCase();
+  const shown = needle ? folders.filter((e) => e.name.toLowerCase().includes(needle)) : folders;
 
   const enter = async (name: string) => {
     const child = await api.fsJoin(path, name);
@@ -229,9 +237,36 @@ export function FolderBrowser({
           </button>
         )}
         <span className="micro ml-auto">
-          {folders.length} folder{folders.length === 1 ? "" : "s"}
+          {needle ? `${shown.length} of ${folders.length}` : folders.length} folder
+          {(needle ? shown.length : folders.length) === 1 ? "" : "s"}
         </span>
       </div>
+
+      {/* Filter the listing by name. Enter drills into the first match, so a
+          folder a few levels down is type-type-Enter rather than click-click. */}
+      <input
+        className="data w-full px-2 py-[4px] text-[12px]"
+        style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text)" }}
+        placeholder="Search folders…"
+        aria-label="Search folders in this directory"
+        value={filter}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onChange={(e) => setFilter(e.target.value)}
+        onKeyDown={(e) => {
+          // Keys typed here belong to the search, never to window shortcuts.
+          e.stopPropagation();
+          if (e.key === "Enter") {
+            e.preventDefault();
+            const first = shown[0];
+            if (first) void enter(first.name); // `load` clears the filter
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            setFilter("");
+          }
+        }}
+      />
 
       {newName !== null && (
         <div className="flex flex-col gap-1">
@@ -302,7 +337,7 @@ export function FolderBrowser({
           </p>
         )}
 
-        {folders.map((entry) => (
+        {shown.map((entry) => (
           <button
             key={entry.name}
             type="button"
@@ -318,9 +353,11 @@ export function FolderBrowser({
           </button>
         ))}
 
-        {!error && entries && folders.length === 0 && (
+        {!error && entries && shown.length === 0 && (
           <p className="micro p-2 leading-relaxed">
-            no sub-folders here — open this one, or go up
+            {needle
+              ? `no folders match "${filter.trim()}" — press esc to clear`
+              : "no sub-folders here — open this one, or go up"}
           </p>
         )}
       </div>

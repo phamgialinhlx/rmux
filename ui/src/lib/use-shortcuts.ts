@@ -13,6 +13,7 @@ import { useWorkspace } from "./workspace";
 import { prefixOwns } from "./prefix-runtime.ts";
 import { requestQuickSwitch } from "./quick-switch.ts";
 import { requestQuickOpen } from "./quick-open.ts";
+import { downloadSelectionAndOpen, openSelectionInFiles } from "./terminal-selection.ts";
 
 /**
  * Bind the keyboard to the workbench.
@@ -137,6 +138,13 @@ export function useShortcuts(options: {
 
         case "quickOpen":
           requestQuickOpen();
+          return;
+
+        case "file.openSelected":
+          if (active) void openSelectionInFiles(active);
+          return;
+        case "file.downloadSelected":
+          if (active) void downloadSelectionAndOpen(active);
           return;
 
         case "tile.openBeside":

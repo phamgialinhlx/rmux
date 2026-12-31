@@ -132,7 +132,7 @@
   align-items: stretch;
   gap: 6px;
   min-width: 0;
-  height: 22px;
+  height: 30px;
   padding: 0 6px;
   border-bottom: 1px solid var(--border);
   background: var(--panel-bg, transparent);
@@ -159,13 +159,16 @@
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 4px;
-  height: 16px;
-  max-width: 220px;
-  padding: 0 7px;
+  gap: 5px;
+  height: 23px;
+  max-width: 240px;
+  padding: 0 11px;
+  /* Rounded square. Tied to the theme's --radius so SIGNAL ROOM (whose --radius
+     is 0) keeps its square identity, while every herdr theme gets soft corners. */
+  border-radius: var(--radius, 4px);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: calc(10px * var(--font-scale, 1));
-  line-height: 16px;
+  font-size: calc(12px * var(--font-scale, 1));
+  line-height: 23px;
   white-space: nowrap;
   color: var(--overlay1, var(--text-soft));
   background: var(--surface0, var(--hover));
@@ -236,10 +239,11 @@
   opacity: 1;
 }
 .tab-rename {
-  width: 120px;
-  height: 14px;
-  padding: 0 3px;
+  width: 130px;
+  height: 19px;
+  padding: 0 4px;
   border: 1px solid var(--border);
+  border-radius: var(--radius, 4px);
   outline: none;
   font: inherit;
   color: var(--text);
@@ -250,13 +254,14 @@
 .pane-tool {
   display: inline-grid;
   flex-shrink: 0;
-  min-width: 18px;
-  height: 16px;
+  min-width: 20px;
+  height: 20px;
   align-self: center;
   place-items: center;
-  padding: 0 4px;
+  padding: 0 5px;
+  border-radius: var(--radius, 4px);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: calc(10px * var(--font-scale, 1));
+  font-size: calc(12px * var(--font-scale, 1));
   color: var(--overlay1, var(--text-soft));
 }
 .tab-add:hover,

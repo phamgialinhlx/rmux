@@ -211,6 +211,18 @@ function QuickSwitchDialog({ onClose }: { onClose: () => void }) {
       if (rows.length) setSelected((sel + (down ? 1 : -1) + rows.length) % rows.length);
       return;
     }
+    // ⌘1–9 (ctrl+1–9 off macOS) jumps straight to the nth result — a glance at
+    // the numbered rows beats arrowing down to them. Shift/Alt are excluded so
+    // this never shadows Mod+Shift+digit (the view shortcuts); plain digits
+    // still type into the query, since the modifier is what distinguishes them.
+    if (mod && !e.shiftKey && !e.altKey && e.key >= "1" && e.key <= "9") {
+      // Claim the whole chord while the switcher is open, so an out-of-range
+      // digit can't fall through to an OS/menu default for ⌘<n>.
+      e.preventDefault();
+      const n = Number(e.key) - 1;
+      if (n < rows.length) choose(rows[n]);
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
       choose(rows[sel], mod);
@@ -290,6 +302,8 @@ function QuickSwitchDialog({ onClose }: { onClose: () => void }) {
               key={`${row.item.kind}-${row.item.id}`}
               row={row}
               index={i}
+              // ⌘1–9: only the first nine rows get a jump key, hence a hint.
+              hint={i < 9 ? String(i + 1) : undefined}
               selected={i === sel}
               current={row.item.id === current}
               indicator={indicator}
@@ -315,7 +329,7 @@ function QuickSwitchDialog({ onClose }: { onClose: () => void }) {
           className="micro flex items-center justify-between gap-3 px-3 py-[6px]"
           style={{ borderTop: "1px solid var(--surface1)", color: "var(--overlay1)" }}
         >
-          <span>↑↓ move · ↵ open · {isMac() ? "⌘↵" : "ctrl+↵"} beside · esc close · is:blocked · @host</span>
+          <span>↑↓ move · ↵ open · {isMac() ? "⌘" : "ctrl+"}1–9 jump · {isMac() ? "⌘↵" : "ctrl+↵"} beside · esc · is:blocked · @host</span>
           {total > rows.length && (
             <span>
               {rows.length} of {total} — type to narrow
@@ -330,6 +344,7 @@ function QuickSwitchDialog({ onClose }: { onClose: () => void }) {
 function Row({
   row,
   index,
+  hint,
   selected,
   current,
   indicator,
@@ -338,6 +353,7 @@ function Row({
 }: {
   row: Ranked;
   index: number;
+  hint?: string;
   selected: boolean;
   current: boolean;
   indicator: "dots" | "symbols";
@@ -406,6 +422,25 @@ function Row({
         <span className="micro shrink-0" style={{ color: "var(--overlay1)" }}>
           project
         </span>
+      )}
+      {hint && (
+        // The visible half of ⌘1–9: a numbered keycap pinned right, so the
+        // first nine rows read as a scannable 1…9 column. The modifier is in
+        // the footer rather than on every cap — a clean digit scans faster.
+        <kbd
+          className="data shrink-0 tabular-nums text-[10px] leading-[16px]"
+          style={{
+            minWidth: "16px",
+            textAlign: "center",
+            padding: "0 4px",
+            border: "1px solid var(--surface1)",
+            borderRadius: "var(--radius)",
+            color: selected ? "var(--text)" : "var(--overlay1)",
+          }}
+          aria-hidden="true"
+        >
+          {hint}
+        </kbd>
       )}
     </li>
   );

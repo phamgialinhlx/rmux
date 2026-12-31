@@ -926,6 +926,9 @@ export const api = {
   /** Show a finished download in Finder (elsewhere: open its folder). Downloads folder only. */
   fsRevealDownload: (path: string) => call<void>("fs_reveal_download", { path }),
 
+  /** Open a finished download with the OS default app (Word, a PDF viewer…). Downloads folder only. */
+  fsOpenDownload: (path: string) => call<void>("fs_open_download", { path }),
+
   /**
    * Saved model configurations — Kimi, GLM, a gateway, a reseller.
    *
@@ -1211,7 +1214,18 @@ export const webSyncApi = {
   /** Does rmux-web live on this server (`~/.rmux-web/token` exists)? The token is never read. */
   webHostProbe: (target: TargetRef) => call<boolean>("web_host_probe", { target }),
   /** Write the sync document (`web-sync-model.ts`) to the web host, over stdin. */
-  webSyncPush: (target: TargetRef, doc: unknown) => call<void>("web_sync_push", { target, doc }),
+  webSyncPush: (target: TargetRef, doc: unknown, device?: string) =>
+    call<void>("web_sync_push", { target, doc, device }),
+  webSyncPull: (target: TargetRef) => call<unknown>("web_sync_pull", { target }),
+  /** Encrypt this Mac's rmux_* SSH keys with `passphrase` and store the
+   *  ciphertext on the hub. The passphrase and the keys never leave this Mac in
+   *  the clear. */
+  keyVaultPush: (target: TargetRef, passphrase: string) =>
+    call<{ count: number }>("key_vault_push", { target, passphrase }),
+  /** Download the hub's encrypted key vault, decrypt with `passphrase`, and
+   *  install the keys into this Mac's ~/.ssh. */
+  keyVaultPull: (target: TargetRef, passphrase: string) =>
+    call<{ installed: string[] }>("key_vault_pull", { target, passphrase }),
   /** Deliver this desktop's model-profile store into the web host's secret store.
    *  `false` when the desktop has no profiles (nothing is written). */
   webSyncProfiles: (target: TargetRef) => call<boolean>("web_sync_profiles", { target }),

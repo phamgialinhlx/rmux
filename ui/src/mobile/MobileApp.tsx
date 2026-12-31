@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useWorkspace } from "../lib/workspace";
 import { startStatusWatch } from "../lib/status-watch";
+import { isMac } from "../lib/shortcuts";
+import { type SwitchItem } from "../lib/quick-switch";
 import { groupSessions, serverLabel } from "../lib/mobile-sessions";
+import { QuickSwitch } from "./QuickSwitch";
 import { liveFilter } from "../lib/mobile-live";
 import { reattachName } from "../lib/workspace-model";
 import { useLiveSessions } from "./live";
@@ -47,6 +50,22 @@ export function MobileApp() {
   const runtime = useWorkspace((s) => s.runtime);
   const seen = useWorkspace((s) => s.seen);
   const [sheet, setSheet] = useState<SheetState>(null);
+  const [switcher, setSwitcher] = useState(false);
+
+  // ⌘K on macOS, Ctrl+K everywhere else (a web build opened in a laptop browser
+  // is the case this exists for). `isMac()` reads the real platform, so Windows
+  // and Linux get Ctrl without a second switch.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = isMac() ? e.metaKey : e.ctrlKey;
+      if (mod && !e.shiftKey && !e.altKey && (e.key === "k" || e.key === "K")) {
+        e.preventDefault();
+        setSwitcher((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const liveState = useLiveSessions();
   // Rows whose daemon ended are hidden — a view filter; nothing is closed.
@@ -65,6 +84,29 @@ export function MobileApp() {
     const listed = new Set(groups.map((g) => g.id));
     return servers.filter((s) => !listed.has(s.id)).map((s) => ({ id: s.id, label: serverLabel(s.target) }));
   }, [groups, servers]);
+
+  // Every shown session, flattened for the ⌘K/Ctrl+K switcher — the same rows
+  // the list draws, ranked by `quick-switch.ts`.
+  const switchItems = useMemo<SwitchItem[]>(() => {
+    const out: SwitchItem[] = [];
+    for (const g of groups) {
+      for (const p of g.projects) {
+        for (const r of [...p.agents, ...p.terminals]) {
+          out.push({
+            kind: "session",
+            id: r.id,
+            name: r.name,
+            sessionKind: r.kind,
+            state: r.state,
+            machine: g.label,
+            project: p.label,
+            lastStatusAt: r.lastStatusAt,
+          });
+        }
+      }
+    }
+    return out;
+  }, [groups]);
 
   const selected = route.session ? sessions.find((s) => s.id === route.session && SHOWN_KINDS.has(s.kind)) : undefined;
   const actionsFor = sheet?.kind === "actions" ? sessions.find((s) => s.id === sheet.id) : undefined;
@@ -167,6 +209,9 @@ export function MobileApp() {
             openServer(id);
           }}
         />
+      )}
+      {switcher && (
+        <QuickSwitch items={switchItems} onPick={(id) => open(id)} onClose={() => setSwitcher(false)} />
       )}
     </div>
   );

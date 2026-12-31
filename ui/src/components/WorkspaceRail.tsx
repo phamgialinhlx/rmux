@@ -389,6 +389,18 @@ function SessionItem({
                       void restartSession(session.id).then(setPowerError);
                     }}
                   />
+                  {(session.kind === "claude" || session.kind === "codex") && !session.skipPermissions && (
+                    <MenuItem
+                      label="Restart in dangerous mode"
+                      hint="skips permission checks"
+                      destructive
+                      onClick={() => {
+                        setMenu(null);
+                        setPowerError(null);
+                        void restartSession(session.id, { dangerous: true }).then(setPowerError);
+                      }}
+                    />
+                  )}
                   <MenuItem
                     label="Hibernate"
                     hint="frees its memory"

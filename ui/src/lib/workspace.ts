@@ -323,8 +323,13 @@ type State = Core & {
    * RESTART: end the agent and start it again on the same conversation with
    * this session's current settings, on the newest agent build. Hibernate and
    * wake at once — never RELOAD, which only reattaches.
+   *
+   * `dangerous` flips the session into skip-permissions before the relaunch, so
+   * the resumed agent comes back with `--dangerously-skip-permissions` (Codex:
+   * `--dangerously-bypass-approvals-and-sandbox`) while keeping its model
+   * profile and conversation. The flag is kept with the session, as always.
    */
-  restartSession: (id: string) => Promise<string | null>;
+  restartSession: (id: string, opts?: { dangerous?: boolean }) => Promise<string | null>;
   /** Wake a hibernated session: its pane starts again, resumed. */
   wakeSession: (id: string) => void;
   /** Mirror which sessions on `serverId` the host reports hibernated. */
@@ -1109,12 +1114,20 @@ export const useWorkspace = create<State>((set, get) => {
     return null;
   },
 
-  restartSession: async (id) => {
+  restartSession: async (id, opts) => {
     const state = get();
     const session = state.sessions.find((s) => s.id === id);
     if (!session || !hasBackend()) return "not available here";
     const target = state.targetOf(id);
     const name = reattachName(session);
+    // A dangerous restart writes the flag onto the session *before* the relaunch
+    // so the wake's launch line carries it. Kept with the session (not a stored
+    // default) exactly as a launch-time choice should be.
+    if (opts?.dangerous && !session.skipPermissions) {
+      set((s) => ({
+        sessions: s.sessions.map((x) => (x.id === id ? { ...x, skipPermissions: true } : x)),
+      }));
+    }
     setPausing(id, "restart");
     const pty = state.live[id];
     if (pty) await api.claudeStop(pty).catch(() => {});

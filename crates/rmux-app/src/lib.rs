@@ -39,6 +39,7 @@ pub mod dsh;
 pub mod file_secrets;
 pub mod files;
 pub mod git;
+pub mod key_vault;
 pub mod metrics;
 pub mod model_profile;
 pub mod paste;
@@ -78,5 +79,6 @@ pub fn registry() -> Registry {
     claude_account::register(&mut r);
     dsh::register(&mut r);
     web_sync::register(&mut r);
+    key_vault::register(&mut r);
     r
 }

@@ -11,7 +11,11 @@ import { attachImeReplace } from "../lib/ime-replace";
 import { attachClipboard } from "../lib/terminal-clipboard";
 import { terminalTheme } from "../lib/terminal-theme";
 import { FOCUS_EVENT } from "../lib/shortcuts";
+import { useWorkspace } from "../lib/workspace";
 import { registerPrefixTarget } from "../lib/prefix-runtime";
+import { noteRemoteCopy, registerTerminalSelection } from "../lib/terminal-selection";
+import { SelectionContextMenu } from "./SelectionContextMenu";
+import type { MenuAt } from "./Menu";
 import { readMonoStack } from "../lib/fonts";
 import { scaledFontSize, remeasureOnFontLoad } from "../lib/terminal-font";
 
@@ -126,6 +130,8 @@ export function TerminalView({
   const termRef = useRef<Xterm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Right-click menu for a highlighted file path — only when something is selected.
+  const [selMenu, setSelMenu] = useState<MenuAt | null>(null);
   // Same reason as the Claude pane: an empty black rectangle reads as a crash.
   const [ready, setReady] = useState(false);
 
@@ -204,7 +210,9 @@ export function TerminalView({
     // Returns a disposer: it also installs a window-level fallback for Ctrl+C
     // arriving while focus is off the terminal, which must come off with the
     // pane or every closed tab leaves a listener holding a dead xterm.
-    const clipboard = attachClipboard(xterm);
+    const clipboard = attachClipboard(xterm, (t) => {
+      if (sessionId) noteRemoteCopy(sessionId, t);
+    });
 
     // Same IME path as the Claude pane — see `lib/ime-replace.ts`. A shell
     // prompt has the same problem: the letter is already on the wire, so a
@@ -293,7 +301,16 @@ export function TerminalView({
           if (!existing) onOpenedRef.current?.(id);
           // Match the far side to the pane we actually have.
           void invoke("terminal_resize", { id, cols: xterm.cols, rows: xterm.rows });
-          xterm.focus();
+          // Take the keyboard on bind **only if this pane is the one meant to
+          // have it** — the active session. A tab with a split binds every pane
+          // it holds, and an unconditional focus here let whichever bind resolved
+          // last steal the cursor: ⌘K to one pane of a split landed the keyboard
+          // in its sibling. The FOCUS_EVENT handler below still routes focus to a
+          // pane the operator switches to; this only self-focuses the active one.
+          const active = useWorkspace.getState().activeSession;
+          if (answersFocusRequests && (sessionId ? active === sessionId : active == null)) {
+            xterm.focus();
+          }
         })
         .catch((e) => {
           // A stale id means the PTY died while we were away. Opening a fresh one
@@ -444,9 +461,13 @@ export function TerminalView({
     // terminal (`prefix-runtime.ts`) — through `input`, so it takes onData's
     // path to the pty like a typed key.
     const unregister = registerPrefixTarget(sessionId, (d) => termRef.current?.input(d, true));
+    // …and is the source of this session's selection, for the open/download
+    // actions on a highlighted file path (`terminal-selection.ts`).
+    const unregisterSelection = registerTerminalSelection(sessionId, () => termRef.current?.getSelection() ?? "");
     return () => {
       window.removeEventListener(FOCUS_EVENT, onFocus);
       unregister();
+      unregisterSelection();
     };
   }, [answersFocusRequests, sessionId]);
 
@@ -460,8 +481,19 @@ export function TerminalView({
         if ((e.target as HTMLElement).closest("button, a, input, textarea, select")) return;
         termRef.current?.focus();
       }}
+      // A right-click on a highlighted path offers open/download; with nothing
+      // selected the native menu (copy/paste) is left alone.
+      onContextMenu={(e) => {
+        if (!sessionId || !termRef.current?.getSelection().trim()) return;
+        e.preventDefault();
+        setSelMenu({ x: e.clientX, y: e.clientY });
+      }}
     >
       <div ref={hostRef} className="h-full w-full" />
+
+      {selMenu && sessionId && (
+        <SelectionContextMenu sessionId={sessionId} at={selMenu} onClose={() => setSelMenu(null)} />
+      )}
 
       {!ready && !error && (
         <div

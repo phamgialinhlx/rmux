@@ -1532,3 +1532,92 @@ body {
   gap: 12px;
   text-align: left;
 }
+
+/* ⌘K / Ctrl+K quick switcher (QuickSwitch.tsx). Sits on the shared sheet
+   backdrop, but as a compact panel near the top rather than a full sheet. */
+.m-qs {
+  align-self: flex-start;
+  margin-top: min(12vh, 96px);
+  width: min(560px, calc(100% - 24px));
+  max-height: min(70vh, 560px);
+  display: flex;
+  flex-direction: column;
+  background: var(--app-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--app-bg) 70%, transparent);
+  overflow: hidden;
+}
+.m-qs-input {
+  flex: 0 0 auto;
+  padding: 14px 16px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  outline: none;
+}
+.m-qs-input::placeholder {
+  color: var(--text-faint);
+}
+.m-qs-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 6px;
+}
+.m-qs-empty {
+  padding: 20px 16px;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.m-qs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.m-qs-row[data-selected="true"] {
+  background: var(--hover);
+}
+.m-qs-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.m-qs-name mark {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+.m-qs-where {
+  flex: 0 0 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.m-qs-foot {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}

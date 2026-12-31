@@ -80,11 +80,69 @@ pub fn validate_doc(doc: &serde_json::Value) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Write `<rmux-web data dir>/sync.json` on the web host.
-pub async fn web_sync_push(target: TargetRef, doc: serde_json::Value) -> Result<(), String> {
+/// A device id safe to splice into a file name: short, lower-case alphanumerics
+/// only. Anything else is refused rather than sanitised — a device id is the
+/// desktop's own stable token (`ui/src/lib/web-sync.ts`), so a bad one is a bug,
+/// not input to clean up, and `write_data_file`'s own name assertion would trip
+/// on a stray character anyway.
+fn device_file(device: &str) -> Result<String, String> {
+    let ok = (1..=40).contains(&device.len()) && device.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    if ok {
+        Ok(format!("sync.{device}.json"))
+    } else {
+        Err(format!("`{device}` is not a valid device id (1-40 lower-case alphanumerics)"))
+    }
+}
+
+/// Write this device's workspace to `<rmux-web data dir>/sync.<device>.json` on
+/// the web host. Each desktop writes its **own** file so two desktops never
+/// clobber one shared `sync.json`; the host merges them on read
+/// (`crates/rmux-web/src/sync_merge.rs`). With no device id the legacy single
+/// `sync.json` is written, so an older client still works.
+pub async fn web_sync_push(target: TargetRef, doc: serde_json::Value, device: Option<String>) -> Result<(), String> {
     let bytes = validate_doc(&doc)?;
+    let name = match device.as_deref().filter(|d| !d.is_empty()) {
+        Some(d) => device_file(d)?,
+        None => "sync.json".to_string(),
+    };
     let t = resolved(&target).await?;
-    write_data_file(t.as_ref(), "sync.json", &bytes).await
+    write_data_file(t.as_ref(), &name, &bytes).await
+}
+
+/// The rmux-web service's local bind port (`scripts/web/rmux-web.service`,
+/// `rmux_web::cli::DEFAULT_LISTEN`). The desktop reaches it over the SSH
+/// connection it already holds, on the host's own loopback — so the merged view
+/// comes from the *running* server (one merge definition) and Cloudflare Access,
+/// which fronts the public URL, is bypassed because this never leaves loopback.
+const WEB_LOCAL_PORT: u16 = 47110;
+
+/// Pull the host's **merged** workspace — every device's `sync.*.json` folded
+/// together by `GET /api/sync` — so this desktop can see sessions and servers a
+/// *second* Mac of the operator's started. `None` when the host is not running
+/// rmux-web, or has no device files yet (a fresh hub serves 404). The body is
+/// the server's own output; a non-`version: 1` reply (the 404 error JSON) reads
+/// as `None` rather than an error.
+pub async fn web_sync_pull(target: TargetRef) -> Result<Option<serde_json::Value>, String> {
+    let t = resolved(&target).await?;
+    // No `-f`: a 404 (no device files yet) must read as "nothing", not an error.
+    // The token is read on the host from its `0600` file, never passed in argv.
+    let script = format!(
+        r#"t="$HOME/.rmux-web/token"
+[ -f "$t" ] || exit 0
+curl -s --max-time 20 -H "Authorization: Bearer $(cat "$t")" http://127.0.0.1:{WEB_LOCAL_PORT}/api/sync || true"#
+    );
+    let out = t.exec(&sh(&script)).await.map_err(|e| e.to_string())?;
+    if !out.ok() {
+        return Err(format!("pulling the merged workspace failed: {}", out.stderr.trim()));
+    }
+    let body = out.stdout.trim();
+    if body.is_empty() {
+        return Ok(None);
+    }
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(v) if v.get("version").and_then(serde_json::Value::as_i64) == Some(1) => Ok(Some(v)),
+        _ => Ok(None), // a 404 error body, or anything not a sync document
+    }
 }
 
 /// Deliver the desktop's model-profile document into the web host's secret
@@ -124,7 +182,7 @@ pub async fn web_sync_profiles(call: &Call, target: TargetRef) -> Result<bool, S
 /// `bytes` → `<data dir>/<name>`: `umask 077` before anything is created (dir
 /// `0700`, file `0600` from birth), temp then rename so rmux-web never serves a
 /// half-written file. These files are rmux-web's own, so a rename is right here.
-async fn write_data_file(t: &dyn Target, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) async fn write_data_file(t: &dyn Target, name: &str, bytes: &[u8]) -> Result<(), String> {
     // `name` is one of two constants; asserted so a future caller cannot pass
     // something a shell would read differently.
     debug_assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_'));
@@ -145,6 +203,20 @@ mv -f "$t" "$d/{name}""#
     } else {
         Err(format!("writing {name} on the web host failed: {}", out.stderr.trim()))
     }
+}
+
+/// Read `<rmux-web data dir>/<name>` from the host, or `None` when it is absent.
+/// `name` must be a bare constant (see the assertion), so the value cannot be a
+/// shell fragment; `$HOME`/`$XDG_DATA_HOME` are expanded by the remote shell.
+pub(crate) async fn read_data_file(t: &dyn Target, name: &str) -> Result<Option<Vec<u8>>, String> {
+    debug_assert!(name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_'));
+    let script = format!("{DATA_DIR}\nif [ -f \"$d/{name}\" ]; then cat \"$d/{name}\"; fi");
+    let out = t.exec(&sh(&script)).await.map_err(|e| e.to_string())?;
+    if !out.ok() {
+        return Err(format!("reading {name} on the web host failed: {}", out.stderr.trim()));
+    }
+    let bytes = out.stdout.into_bytes();
+    Ok((!bytes.is_empty()).then_some(bytes))
 }
 
 fn sh(script: &str) -> CommandSpec {
@@ -464,6 +536,9 @@ pub struct TargetArgs {
 pub struct PushArgs {
     pub target: TargetRef,
     pub doc: serde_json::Value,
+    /// This desktop's stable id, so it writes its own `sync.<device>.json`.
+    #[serde(default)]
+    pub device: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -477,7 +552,8 @@ pub fn register(r: &mut Registry) {
     // All desktop only: these write onto the operator's servers on the
     // desktop's authority, and the profile push carries credentials.
     r.add("web_host_probe", Web::No, |_, a: TargetArgs| web_host_probe(a.target));
-    r.add("web_sync_push", Web::No, |_, a: PushArgs| web_sync_push(a.target, a.doc));
+    r.add("web_sync_push", Web::No, |_, a: PushArgs| web_sync_push(a.target, a.doc, a.device));
+    r.add("web_sync_pull", Web::No, |_, a: TargetArgs| web_sync_pull(a.target));
     r.add("web_sync_profiles", Web::No, |call: Call, a: TargetArgs| async move {
         web_sync_profiles(&call, a.target).await
     });
@@ -487,6 +563,16 @@ pub fn register(r: &mut Registry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_file_names_are_validated() {
+        assert_eq!(device_file("macmini").unwrap(), "sync.macmini.json");
+        assert_eq!(device_file("a1b2c3").unwrap(), "sync.a1b2c3.json");
+        assert!(device_file("").is_err());
+        assert!(device_file("Mac-Mini").is_err()); // upper-case and hyphen
+        assert!(device_file("../etc").is_err());
+        assert!(device_file(&"x".repeat(41)).is_err());
+    }
 
     #[test]
     fn host_part_strips_the_user() {
@@ -591,7 +677,7 @@ mod tests {
         let mut r = Registry::new();
         register(&mut r);
         let names: Vec<_> = r.commands().map(|c| (c.name(), c.web())).collect();
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.len(), 5);
         assert!(names.iter().all(|(_, w)| *w == Web::No), "{names:?}");
     }
 }

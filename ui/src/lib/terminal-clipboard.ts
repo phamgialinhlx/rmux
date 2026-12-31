@@ -120,7 +120,7 @@ export async function copySelection(xterm: Xterm): Promise<boolean> {
  * selecting takes a Shift-drag most people never discover; having gone to that
  * trouble, Ctrl+C then throwing the selection away is a poor reward.
  */
-export function attachClipboard(xterm: Xterm): Disposer {
+export function attachClipboard(xterm: Xterm, onRemoteCopy?: (text: string) => void): Disposer {
   const isMac = onMac();
   const isWindows = onWindows();
 
@@ -236,6 +236,10 @@ export function attachClipboard(xterm: Xterm): Disposer {
       return true; // malformed base64: consume so it does not print as garbage
     }
     void write(text).catch(() => {});
+    // Hand the program's own copy to anything tracking the session's selection:
+    // in fullscreen this is the *only* selection signal, since the drag was
+    // Claude's and never reached xterm (see `terminal-selection.ts`).
+    onRemoteCopy?.(text);
     return true;
   });
 

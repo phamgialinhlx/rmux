@@ -25,6 +25,9 @@ base64.workspace = true
 camino.workspace = true
 dirs.workspace = true
 parking_lot.workspace = true
+# PBKDF2 key-derivation + AES-256-GCM for the end-to-end-encrypted SSH-key vault
+# (`key_vault.rs`). Same version rmux-web pins; no new crate enters the tree.
+ring = "0.17"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

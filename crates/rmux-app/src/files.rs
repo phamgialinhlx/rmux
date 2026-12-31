@@ -563,6 +563,42 @@ pub async fn fs_reveal_download(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Open a downloaded file with the OS default application.
+///
+/// The sibling of [`fs_reveal_download`]: that one shows the file in the file
+/// manager, this one launches it (a `.docx` opens in Word, a PDF in the viewer).
+/// Same restriction and reason — **only inside the downloads folder**, so this
+/// "launch something on this machine" bridge can only act on files
+/// [`fs_download`] itself could have written.
+pub async fn fs_open_download(path: String) -> Result<(), String> {
+    use rmux_transport::NoConsoleWindow as _;
+
+    let dir = download_dir()?.canonicalize().map_err(err)?;
+    let file = std::path::Path::new(&path)
+        .canonicalize()
+        .map_err(|_| "that file is no longer there — it may have been moved or deleted".to_owned())?;
+    if !file.starts_with(&dir) {
+        return Err("only files in the downloads folder can be opened".to_owned());
+    }
+
+    // `start` is a cmd builtin, so Windows needs a shell; the empty "" is its
+    // title argument, without which a quoted path is taken as the title.
+    let (program, pre_args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if cfg!(target_os = "windows") {
+        ("cmd", &["/C", "start", ""])
+    } else {
+        ("xdg-open", &[])
+    };
+    tokio::process::Command::new(program)
+        .args(pre_args)
+        .arg(&file)
+        .no_console_window()
+        .spawn()
+        .map_err(|e| format!("could not open the file: {e}"))?;
+    Ok(())
+}
+
 /// `report.txt` → `report (2).txt` → `report (3).txt`, until one is free.
 ///
 /// The suffix goes before the extension, not after: `report.txt (2)` stops the
@@ -991,6 +1027,11 @@ pub fn register(r: &mut Registry) {
     // dev host rather than the device in the operator's hand.
     r.add("fs_reveal_download", Web::No, |_, a: PathArgs| async move {
         fs_reveal_download(a.path).await
+    });
+    // Launches the file's default app on *this* machine — desktop only, same as
+    // the download that produced the file.
+    r.add("fs_open_download", Web::No, |_, a: PathArgs| async move {
+        fs_open_download(a.path).await
     });
     r.add("fs_rename", Web::Yes, |call: Call, a: FsRenameArgs| async move {
         fs_rename(&store(&call), a.target, a.from, a.to).await

@@ -80,7 +80,9 @@ export type ActionId =
   | "tile.openBeside"
   | "tile.close"
   | "sidebar.left"
-  | "sidebar.right";
+  | "sidebar.right"
+  | "file.openSelected"
+  | "file.downloadSelected";
 
 export type Action = { id: ActionId; label: string; hint: string };
 
@@ -116,6 +118,8 @@ export const ACTIONS: readonly Action[] = [
   { id: "sidebar.right", label: "Instruments sidebar", hint: "Hide or show the right sidebar — hidden instruments stop running" },
   { id: "quickSwitch", label: "Go to…", hint: "Search every session and project and jump to it (in the editor, Monaco keeps this chord)" },
   { id: "quickOpen", label: "Open file…", hint: "Fuzzy-find a file in this project and open it — works from inside the editor too" },
+  { id: "file.openSelected", label: "Open highlighted path", hint: "Open the file path highlighted in a terminal in the files browser, and focus it" },
+  { id: "file.downloadSelected", label: "Download highlighted path", hint: "Download the highlighted file path to this machine and open it with its default app" },
 ];
 
 const KEY = "rmux.shortcuts";
@@ -195,6 +199,12 @@ const MAC_DEFAULTS: Record<ActionId, string> = {
   // is ⌘⇧R — R for right. None is in the app menu and Monaco binds none.
   "sidebar.left": "Mod+B",
   "sidebar.right": "Mod+Shift+R",
+  // Act on a file path highlighted in a terminal. ⌘⇧E is VS Code's "focus the
+  // Explorer" and ⌘⇧O its "go to file" — both free of the app menu, Monaco and
+  // xterm (⌘ encodes nothing). E opens it in rmux's files browser; O downloads
+  // and opens it with the OS app.
+  "file.openSelected": "Mod+Shift+E",
+  "file.downloadSelected": "Mod+Shift+O",
 };
 
 /**
@@ -255,6 +265,10 @@ const TERMINAL_SAFE_DEFAULTS: Record<ActionId, string> = {
   // — the left sidebar on the left key. Both are the Ctrl+Shift+letter shape
   // xterm leaves alone (`reachesTerminal`, and the real-xterm survey in
   // `shortcut-terminal-check.ts`).
+  // E and O are split-right / split-down here, so the file actions take the
+  // next free Ctrl+Shift+letter pair — A and D, both measured free of xterm.
+  "file.openSelected": "Mod+Shift+A",
+  "file.downloadSelected": "Mod+Shift+D",
   "sidebar.left": "Mod+Shift+S",
   "sidebar.right": "Mod+Shift+D",
 };
