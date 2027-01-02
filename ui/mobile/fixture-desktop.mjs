@@ -4,24 +4,29 @@
  * on top of `fixture-server.mjs`; the mobile fixture never loads it, so the
  * mobile renderlint run and its screenshots do not change.
  *
- * Edits are kept in memory and lost when the dev server restarts, except your
- * CSS, which is a real file in the temp folder. As in
+ * Edits are kept in memory and lost when the dev server restarts, except
+ * settings.json and rmux.css, which are real files in the temp folder. As in
  * `fixture-server.mjs`: every name here is invented — this repository is public.
  */
 
-import { existsSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** A real file, so editing it in another program can be tried too. */
-const USER_CSS = join(tmpdir(), "rmux-fixture.css");
-const userCss = () => ({ css: existsSync(USER_CSS) ? readFileSync(USER_CSS, "utf8") : null, path: USER_CSS });
-function watchUserCss(broadcast) {
-  unwatchFile(USER_CSS);
-  watchFile(USER_CSS, { interval: 300 }, () => {
-    const now = userCss();
-    if (now.css !== watchUserCss.seen) broadcast("user-css-changed", now);
-    watchUserCss.seen = now.css;
+/** Real files, so editing them in another program can be tried too. */
+const CONFIG = join(tmpdir(), "rmux-fixture");
+const seen = {};
+const configFile = (name, external = false) => {
+  const path = join(CONFIG, name);
+  return { name, text: existsSync(path) ? readFileSync(path, "utf8") : null, path, external };
+};
+function watchConfig(name, broadcast) {
+  const path = join(CONFIG, name);
+  unwatchFile(path);
+  watchFile(path, { interval: 300 }, () => {
+    const now = configFile(name, true);
+    if (now.text !== seen[name]) broadcast("config-changed", now);
+    seen[name] = now.text;
   });
 }
 
@@ -187,18 +192,19 @@ export function desktopAnswers() {
     claude_fallback_log: () => ({ switches: [], bindings: [] }),
     ssh_config_hosts: () => [{ alias: "devbox", hostname: "devbox.example.com", user: "dev" }, { alias: "vpnbox" }],
 
-    user_css_read: (_args, broadcast) => {
-      watchUserCss(broadcast);
-      const now = userCss();
-      watchUserCss.seen = now.css;
+    config_read: ({ name }, broadcast) => {
+      watchConfig(name, broadcast);
+      const now = configFile(name);
+      seen[name] = now.text;
       return now;
     },
-    user_css_write: ({ css, expected }, broadcast) => {
-      if (userCss().css !== expected) throw new Error("The file was changed outside rmux, so this edit was not saved.");
-      writeFileSync(USER_CSS, css);
-      watchUserCss.seen = css;
-      broadcast("user-css-changed", userCss());
-      return userCss();
+    config_write: ({ name, text, expected }, broadcast) => {
+      if (configFile(name).text !== expected) throw new Error("The file was changed outside rmux, so this edit was not saved.");
+      mkdirSync(CONFIG, { recursive: true });
+      writeFileSync(join(CONFIG, name), text);
+      seen[name] = text;
+      broadcast("config-changed", configFile(name));
+      return configFile(name);
     },
 
     theme_state: () => themes,

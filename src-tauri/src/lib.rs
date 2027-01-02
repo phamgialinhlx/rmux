@@ -10,6 +10,7 @@ mod askpass;
 mod clipboard;
 mod background;
 mod cli_install;
+mod config_file;
 mod config_watch;
 mod control;
 mod notify;
@@ -29,7 +30,6 @@ mod new_window;
 mod settings_window;
 mod theme;
 mod updates;
-mod user_css;
 pub mod server;
 
 /// A target as the UI sees it. Lives in `rmux-app` with the commands that
@@ -103,8 +103,9 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             theme::theme_set_active,
             theme::theme_set_auto,
             theme::theme_delete,
-            user_css::user_css_read,
-            user_css::user_css_write,
+            config_file::config_read,
+            config_file::config_write,
+            config_file::config_open,
             updates::update_status,
             updates::update_configure,
             updates::update_check,
@@ -204,7 +205,7 @@ pub fn run() {
         .manage(notify::NotifyStore::default())
         .manage(uplink::UplinkStore::default())
         .manage(theme::ThemeStore::default())
-        .manage(user_css::UserCssStore::default())
+        .manage(config_file::ConfigStore::default())
         .manage(updates::UpdateStore::default())
         .invoke_handler(invoke_handler())
         .setup(|app| {
@@ -260,7 +261,7 @@ pub fn run() {
             // Watch theme.toml so an external hand-edit repaints the running app.
             // Best-effort: without it, edits are picked up on the next launch.
             theme::start_watcher(app.handle().clone());
-            user_css::start_watcher(app.handle().clone());
+            config_file::start_watcher(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

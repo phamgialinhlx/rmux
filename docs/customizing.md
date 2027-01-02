@@ -1,14 +1,27 @@
-# Customizing how rmux looks
+# Customizing rmux
 
-Three places, each winning over the one before it:
+Your preferences live in files in `~/.rmux`. The files always exist, and the Settings window always shows the same values: change either one and the other follows.
 
-1. **Settings › Appearance › Theme**: theme, colours, fonts, background. Themes are saved in `~/.rmux/theme.toml`.
-2. **Settings › Appearance › Sizes**: sizes.
-3. **`~/.rmux/rmux.css`**: your own CSS. Edit it in Settings › Appearance › Your CSS or any editor; it applies when you save. In rmux-web there is no file, and your CSS is kept in the browser.
+| File | What is in it | In Settings |
+|---|---|---|
+| `settings.json` | Every preference, with a comment explaining each | Everywhere |
+| `theme.toml` | The chosen theme and your own colours | Theme |
+| `rmux.css` | Your own styles, which win over everything else | **Edit CSS**, at the top of Theme and Sidebar |
 
-If a rule breaks the main window, open Settings (it never uses your CSS) and turn off **Apply my CSS**, or delete the file.
+Saving a file applies it at once. In rmux-web there are no files, and settings are kept in the browser.
 
-## Example
+## settings.json
+
+- Comments and trailing commas are allowed, and your comments are kept.
+- Delete a line to go back to the default. rmux then lists it again with the default value.
+- If there is a mistake, rmux keeps your current settings, does not touch the file, and Settings shows the line.
+- Accounts, model profiles, passwords and tokens are never stored here, so the file is safe to share.
+
+## rmux.css
+
+If a rule breaks the main window, open Settings (it never uses your CSS), choose **Edit CSS** and delete the rule.
+
+### Example
 
 ```css
 :root {
@@ -17,9 +30,9 @@ If a rule breaks the main window, open Settings (it never uses your CSS) and tur
 }
 ```
 
-## Sizes
+### Sizes
 
-These apply to the new UI.
+These apply to the new UI. They are also settings, such as `sidebar.rowHeight`.
 
 | Variable | Default | What it changes |
 |---|---|---|
@@ -28,9 +41,9 @@ These apply to the new UI.
 | `--sidebar-indent` | 20px | How far sessions sit in from their project |
 | `--sidebar-server-gap` | 0px | Empty space above each server after the first |
 
-The row height and text size are also scaled by **Text size** in the Theme tab.
+The row height and text size are also scaled by **Text size** on the Theme page.
 
-## Colours and fonts
+### Colours and fonts
 
 Set by the theme. Setting one here overrides every theme.
 
@@ -44,9 +57,8 @@ Set by the theme. Setting one here overrides every theme.
 | `--radius` | Corner roundness |
 | `--font-display`, `--font-mono` | Interface and monospace fonts |
 
-## Limits
+### Limits
 
 - Text inside terminals and the code editor takes its colours from the theme, not from CSS.
 - Files and fonts from the internet are blocked. Use fonts installed on your machine.
-- CSS changes only how rmux looks. Shortcuts and features are in Settings.
 - Variables are kept stable; class names are not, so prefer variables.

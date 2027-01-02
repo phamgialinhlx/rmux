@@ -23,6 +23,7 @@ import { ContextMeter } from "./ContextMeter";
 import { basename } from "../lib/workspace-model";
 import { useRailWidth } from "../lib/rail-width";
 import { useProgressEnabled } from "../lib/progress-setting";
+import { INSTRUMENTS, INSTRUMENTS_ENABLED_KEY, INSTRUMENTS_KNOWN_KEY, INSTRUMENTS_ORDER_KEY, type InstrumentId } from "../lib/instruments";
 import { RailGrip } from "./RailGrip";
 import { Goals } from "./widgets/Goals";
 import { useWorkspace } from "../lib/workspace";
@@ -521,11 +522,8 @@ function SessionWidget({
  * widget added after someone first dragged one is invisible to them forever,
  * with nothing to suggest why.
  */
-const INSTRUMENTS = ["clock", "goals", "host", "processes", "uplink", "usage", "sent", "note", "session"] as const;
-type InstrumentId = (typeof INSTRUMENTS)[number];
-
-const ORDER_KEY = "rmux.widgetRail.order";
-const ENABLED_KEY = "rmux.widgetRail.enabled";
+const ORDER_KEY = INSTRUMENTS_ORDER_KEY;
+const ENABLED_KEY = INSTRUMENTS_ENABLED_KEY;
 /**
  * Which instruments existed when the preference above was written.
  *
@@ -534,7 +532,7 @@ const ENABLED_KEY = "rmux.widgetRail.enabled";
  * those want opposite treatment. Storing the vocabulary alongside the choice
  * makes the difference readable.
  */
-const KNOWN_KEY = "rmux.widgetRail.known";
+const KNOWN_KEY = INSTRUMENTS_KNOWN_KEY;
 
 /**
  * Which instruments are switched on.
@@ -710,6 +708,15 @@ function Instruments({
   const offered = (id: InstrumentId) => id !== "goals" || progressOn;
   const [order, setOrder] = useState<InstrumentId[]>(readOrder);
   const [enabled, setEnabled] = useState<Set<InstrumentId>>(readEnabled);
+  // Changed in settings.json, or in another window.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ORDER_KEY) setOrder(readOrder());
+      if (e.key === ENABLED_KEY) setEnabled(readEnabled());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // Polled once here and shared, so HOST and TOP PROCESSES can be ordered
   // independently without doubling the ssh traffic behind them — and not polled

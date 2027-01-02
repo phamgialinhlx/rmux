@@ -8,13 +8,14 @@ import "./styles/layout.css";
 import { App } from "./App";
 import { Settings } from "./screens/Settings";
 import { applyAppearance } from "./components/AppearancePanel";
+import { initSettingsFile } from "./lib/settings-file";
 import { startSizes } from "./lib/sizes";
 import { initUserCss, paintUserCssEarly, repaintUserCss } from "./lib/user-css";
 import { applyCachedThemeEarly, initTheme } from "./lib/theme-runtime";
 import { bench, syncDebugLogging } from "./lib/debug-log";
 import { syncMoshAutoInstall } from "./lib/mosh-install";
 import { startServersSync } from "./lib/servers-sync";
-import { uiVersion } from "./lib/ui-version";
+import { lastShownUi, uiVersion } from "./lib/ui-version";
 
 // Before the first paint: applying these in an effect would flash the defaults
 // on every launch. The theme applies its localStorage paint-cache synchronously
@@ -63,6 +64,9 @@ if (!isSettingsWindow) {
   paintUserCssEarly();
 }
 void initUserCss();
+// After the modules above have read their settings: this brings them in line with
+// settings.json, and keeps them there.
+void initSettingsFile();
 
 /*
  * Pause every infinite animation while the window is hidden. The design leans on
@@ -97,7 +101,19 @@ if (!isSettingsWindow) startServersSync();
 const render = (view: ReactNode) =>
   createRoot(document.getElementById("root")!).render(<StrictMode>{view}</StrictMode>);
 
-if (isSettingsWindow) {
+if (isSettingsWindow && lastShownUi() === "next") {
+  // Settings follows whichever UI is open.
+  void import("./next/Settings").then(
+    ({ NextSettings }) => {
+      document.documentElement.dataset.ui = "next";
+      render(<NextSettings />);
+    },
+    (e: unknown) => {
+      console.error("rmux: the new Settings failed to load, showing the current one", e);
+      render(<Settings />);
+    },
+  );
+} else if (isSettingsWindow) {
   render(<Settings />);
 } else if (uiVersion() === "next") {
   // Its own chunk, so neither its code nor its CSS loads for anyone else. If it

@@ -422,6 +422,20 @@ export function AppearancePanel() {
 
   useEffect(() => subscribeTheme(() => setSnap(themeSnapshot())), []);
 
+  // Changed in settings.json while this is open. Take the new values, keeping
+  // only the edits not applied yet — Apply writes every field, so a stale draft
+  // would otherwise put the old ones back.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      const now = load();
+      setDraft((d) => ({ ...now, ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== saved[k as keyof Appearance])) }));
+      setSaved(now);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [saved]);
+
   // While a *staged* FOLLOW SYSTEM is being previewed, an OS flip must move the
   // preview too — the runtime only follows the committed setting, so without
   // this the panel would claim "system is dark" over a light preview.

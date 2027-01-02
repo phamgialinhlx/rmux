@@ -7,6 +7,7 @@ import { ModelProfilesPanel } from "../components/ModelProfilesPanel";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { UpdatesPanel } from "../components/UpdateStrip";
 import { RedstonePanel } from "../components/RedstonePanel";
+import { openConfigFile, useSettingsFile } from "../lib/settings-file";
 import { AppearanceSection } from "../components/AppearanceSection";
 import { NotificationsPanel } from "../components/NotificationsPanel";
 import { FeaturesPanel } from "../components/FeaturesPanel";
@@ -46,13 +47,14 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: "connections", label: "CONNECTIONS", blurb: "What rmux may change on a host" },
   { id: "cli", label: "COMMAND LINE", blurb: "Use rmux from any terminal" },
   { id: "shortcuts", label: "SHORTCUTS", blurb: "Move around without the mouse" },
-  { id: "appearance", label: "APPEARANCE", blurb: "Theme, sizes and your own CSS" },
+  { id: "appearance", label: "APPEARANCE", blurb: "Theme, and your own CSS" },
   { id: "diagnostics", label: "DIAGNOSTICS", blurb: "Export the log when something breaks" },
   { id: "updates", label: "UPDATES", blurb: "This version, and getting the next one" },
 ];
 
 export function Settings() {
   const [section, setSection] = useState<Section>("claude");
+  const file = useSettingsFile();
 
   // The auto-bridge engine deliberately does NOT run in this window. Settings is
   // a transient webview; its sweep fires multi-second SSH-backed commands, and a
@@ -107,6 +109,7 @@ export function Settings() {
               </span>
             </button>
           ))}
+          {file.path && <SettingsFileLink problem={file.error ?? (file.broken ? `Line ${file.problems[0]?.line}: ${file.problems[0]?.message}` : null)} />}
         </nav>
 
         {/*
@@ -127,7 +130,10 @@ export function Settings() {
         <main className="min-h-0 flex-1 overflow-y-auto px-6 pt-6">
           {/* Appearance owns its own bottom edge — its sticky Apply bar must be
               able to reach the scrollport. Everything else gets the 24px back. */}
-          <div className={section === "appearance" ? undefined : "pb-6"}>
+          {/* Most panels read their setting once, so they are remounted when
+              settings.json is edited. Appearance follows it by itself, and holds
+              edits that have not been applied. */}
+          <div key={section === "appearance" ? "appearance" : file.revision} className={section === "appearance" ? undefined : "pb-6"}>
           {/* Each section is boundaried on its own: a failure reading the Claude
               credential must not take the lock controls down with it. */}
           {section === "claude" && (
@@ -194,6 +200,28 @@ export function Settings() {
           </div>
         </main>
       </div>
+    </div>
+  );
+}
+
+/** Everything here is also in `settings.json`, kept the same both ways. */
+function SettingsFileLink({ problem }: { problem: string | null }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const message = failed ?? problem;
+  return (
+    <div className="mt-auto flex flex-col gap-1 px-2 pt-3">
+      <button
+        type="button"
+        className="chip"
+        onClick={() => void openConfigFile("settings.json").then(() => setFailed(null), (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)))}
+      >
+        OPEN SETTINGS.JSON
+      </button>
+      {message && (
+        <span role="alert" className="data text-[9.5px] leading-tight" style={{ color: "rgb(var(--primary))" }}>
+          {message}
+        </span>
+      )}
     </div>
   );
 }

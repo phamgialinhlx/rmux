@@ -3,8 +3,8 @@ import { hasBackend, invoke, isTauri, type Channel } from "./bridge";
 import type { Theme } from "./theme";
 import type { UpdateStatus } from "./updates";
 
-/** `~/.rmux/rmux.css`; `css` is null when there is no file. */
-export type UserCssFile = { css: string | null; path: string };
+/** A hand-editable file in `~/.rmux`; `text` is null when it does not exist. */
+export type ConfigFile = { name: string; text: string | null; path: string; /** Edited outside rmux. */ external: boolean };
 
 /**
  * The theme config as Rust serves it: which theme is active, plus only the
@@ -840,10 +840,12 @@ export const api = {
     call<ThemeState>("theme_set_auto", { autoSwitch, lightName, darkName }),
   themeDelete: (name: string) => call<ThemeState>("theme_delete", { name }),
 
-  // --- the operator's own stylesheet (`src-tauri/src/user_css.rs`) -----------
-  userCssRead: () => call<UserCssFile>("user_css_read"),
+  // --- settings.json and rmux.css (`src-tauri/src/config_file.rs`) -----------
+  configRead: (name: string) => call<ConfigFile>("config_read", { name }),
   /** Refused unless the file still holds `expected` (null: no file). */
-  userCssWrite: (css: string, expected: string | null) => call<UserCssFile>("user_css_write", { css, expected }),
+  configWrite: (name: string, text: string, expected: string | null) => call<ConfigFile>("config_write", { name, text, expected }),
+  /** In the operator's own text editor. */
+  configOpen: (name: string) => call<void>("config_open", { name }),
 
   // --- the Claude credential ------------------------------------------------
   //

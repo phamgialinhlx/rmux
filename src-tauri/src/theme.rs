@@ -131,10 +131,9 @@ struct ThemeFile {
 /// `Default` would give. The watcher's `unwrap_or_default()` on a malformed
 /// hand-edit depends on this, or a bad edit would broadcast an empty active name.
 ///
-/// **Existing users keep what they chose.** This file is only ever written by an
-/// explicit theme action (switch, save, delete), so a file that exists names a
-/// theme somebody picked — SIGNAL ROOM included — and keeps it. Only a machine
-/// with no file at all, i.e. one still on the default, lands on Mocha.
+/// **Existing users keep what they chose.** A file that exists is never replaced:
+/// it names a theme somebody picked — SIGNAL ROOM included — or the default it was
+/// created with. Only a machine with no file at all lands on Mocha.
 impl Default for ThemeFile {
     fn default() -> Self {
         Self {
@@ -341,6 +340,12 @@ pub fn theme_delete<R: Runtime>(
 /// Repaint the running app when `theme.toml` is edited outside it.
 pub fn start_watcher<R: Runtime>(app: AppHandle<R>) {
     let Ok(path) = config_path() else { return };
+    // Always there to be found and edited, holding what is in effect.
+    if matches!(path.try_exists(), Ok(false))
+        && let Err(e) = write_file(&app.state::<ThemeStore>(), &ThemeFile::default())
+    {
+        tracing::warn!(error = %e, "theme.toml could not be created");
+    }
     crate::config_watch::watch(path.clone(), move || {
         // Ignore our own writes: compare the file's current bytes to the last
         // ones we wrote. Equal → this is the echo of an in-app save, which the

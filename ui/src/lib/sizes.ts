@@ -1,5 +1,3 @@
-import { useMemo, useSyncExternalStore } from "react";
-
 /**
  * Sizes the operator can set, each one a CSS variable on `<html>`.
  *
@@ -8,18 +6,17 @@ import { useMemo, useSyncExternalStore } from "react";
  * names and win. To make another size adjustable, give it a fallback there and a
  * line here; `docs/customizing.md` lists them for people.
  */
-export type Size = { name: string; label: string; hint: string; fallback: number; min: number; max: number };
+export type Size = { /** Its name in settings.json. */ key: string; /** The CSS variable. */ name: string; label: string; hint: string; fallback: number; min: number; max: number };
 
 /** All in px. These are the new UI's; the current UI does not read them. */
 export const SIDEBAR_SIZES: readonly Size[] = [
-  { name: "--sidebar-row-height", label: "ROW HEIGHT", hint: "Each server, project and session.", fallback: 24, min: 18, max: 44 },
-  { name: "--sidebar-text-size", label: "TEXT SIZE", hint: "Names. The smaller text beside them follows.", fallback: 12, min: 9, max: 20 },
-  { name: "--sidebar-indent", label: "SESSION INDENT", hint: "How far sessions sit in from their project.", fallback: 20, min: 8, max: 48 },
-  { name: "--sidebar-server-gap", label: "SPACE BETWEEN SERVERS", hint: "Empty space above each server after the first.", fallback: 0, min: 0, max: 32 },
+  { key: "sidebar.rowHeight", name: "--sidebar-row-height", label: "Row height", hint: "Each server, project and session.", fallback: 24, min: 18, max: 44 },
+  { key: "sidebar.textSize", name: "--sidebar-text-size", label: "Text size", hint: "Names. The smaller text beside them follows.", fallback: 12, min: 9, max: 20 },
+  { key: "sidebar.indent", name: "--sidebar-indent", label: "Session indent", hint: "How far sessions sit in from their project.", fallback: 20, min: 8, max: 48 },
+  { key: "sidebar.serverGap", name: "--sidebar-server-gap", label: "Space between servers", hint: "Empty space above each server after the first.", fallback: 0, min: 0, max: 32 },
 ];
 
 const KEY = "rmux.sizes";
-const CHANGED = "rmux:sizes-changed";
 
 /** Stored choices, with anything unknown, malformed or out of range dropped. */
 export function resolveSizes(raw: string | null): Record<string, number> {
@@ -56,33 +53,4 @@ function apply(): void {
 export function startSizes(): void {
   apply();
   window.addEventListener("storage", apply);
-}
-
-/** `null` goes back to the default. False when it could not be stored. */
-export function setSize(name: string, value: number | null): boolean {
-  const sizes = resolveSizes(read());
-  if (value === null) delete sizes[name];
-  else sizes[name] = value;
-  try {
-    localStorage.setItem(KEY, JSON.stringify(sizes));
-  } catch {
-    return false;
-  }
-  window.dispatchEvent(new Event(CHANGED));
-  return true;
-}
-
-function subscribe(fn: () => void): () => void {
-  window.addEventListener("storage", fn);
-  window.addEventListener(CHANGED, fn);
-  return () => {
-    window.removeEventListener("storage", fn);
-    window.removeEventListener(CHANGED, fn);
-  };
-}
-
-/** The sizes that have been changed from their defaults. */
-export function useSizes(): Record<string, number> {
-  const raw = useSyncExternalStore(subscribe, read);
-  return useMemo(() => resolveSizes(raw), [raw]);
 }
