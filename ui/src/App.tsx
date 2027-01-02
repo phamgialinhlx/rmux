@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, type ComponentType } from "react";
 
 import { Workbench } from "./screens/Workbench";
 import { SshPrompt } from "./components/SshPrompt";
 import { SshKeyOffer } from "./components/SshKeyOffer";
 import { hasBackend } from "./lib/api";
 import { isWeb } from "./lib/bridge";
+import type { SidebarProps } from "./components/WorkspaceRail";
 import { isMac } from "./lib/shortcuts";
 import { requestQuickSwitch } from "./lib/quick-switch";
 import { startControlBridge } from "./lib/control";
@@ -16,8 +17,10 @@ import { startNotifications } from "./lib/notify";
  * rmux is a working IDE with no account at all: terminals, files and Claude are a
  * direct SSH connection from this machine to the target. The app opens straight
  * into the workbench.
+ *
+ * `Sidebar` lets the new UI (`next/App.tsx`) replace that one area.
  */
-export function App() {
+export function App({ Sidebar }: { Sidebar?: ComponentType<SidebarProps> }) {
   // rmux's backend face. Started here rather than lazily, because a client is
   // free to connect before the operator has touched anything — and it must find
   // the session list already mirrored rather than empty.
@@ -57,7 +60,7 @@ export function App() {
 
   return (
     <>
-      <Workbench />
+      <Workbench Sidebar={Sidebar} />
       {/* Mounted above everything: ssh can ask for a credential at any moment,
           including while working locally. */}
       {hasBackend() && <SshPrompt />}

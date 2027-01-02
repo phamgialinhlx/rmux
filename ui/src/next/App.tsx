@@ -1,4 +1,5 @@
 import { App as CurrentApp } from "../App";
+import { Sidebar } from "./Sidebar";
 import "./next.css";
 
 /**
@@ -9,5 +10,5 @@ import "./next.css";
  * workspace format must not change here, or switching back would lose sessions.
  */
 export function NextApp() {
-  return <CurrentApp />;
+  return <CurrentApp Sidebar={Sidebar} />;
 }

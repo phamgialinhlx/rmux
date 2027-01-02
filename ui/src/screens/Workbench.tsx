@@ -1,11 +1,11 @@
 import { startHibernateWatch } from "../lib/hibernate-watch";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ComponentType } from "react";
 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Metrics } from "../components/Metrics";
 import { WorkspaceNewSessionLayer, type NewMode } from "../components/WorkspaceNewSession";
 import { WorkspaceDeck } from "../components/WorkspaceDeck";
-import { WorkspaceRail } from "../components/WorkspaceRail";
+import { WorkspaceRail, type SidebarProps } from "../components/WorkspaceRail";
 import { WidgetRail, type Active } from "../components/WidgetRail";
 import { AlertStack } from "../components/AlertStack";
 import { TitleBar, TITLE_BAR_HEIGHT } from "../components/TitleBar";
@@ -42,7 +42,7 @@ import { Dashboard } from "./Dashboard";
  * app's job is not "edit this folder" — it is "keep several pieces of work
  * moving across several machines, and tell me which one needs me".
  */
-export function Workbench() {
+export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType<SidebarProps> }) {
   // The rail's status for sessions that are not on screen. Started here rather
   // than in a pane, because a pane only exists for a session you can see.
   useEffect(() => startStatusWatch(), []);
@@ -310,7 +310,7 @@ export function Workbench() {
               a border — unmounted, so the panes take the whole width and its
               branch poll stops. The footer's left icon is the way back. */}
           {!railCollapsed && (
-            <WorkspaceRail
+            <Sidebar
               onConnectServer={() => setNewMode({ kind: "server" })}
               onNewProject={(serverId) => setNewMode({ kind: "project", serverId })}
             />

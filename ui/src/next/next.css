@@ -2,3 +2,260 @@
  * Styles for the new UI. Every rule goes under `:root[data-ui="next"]`, so
  * nothing here can change the current one.
  */
+
+/* ── the sidebar (Sidebar.tsx) ─────────────────────────────────────────────
+   `.sb` supplies the tint and border, so glass and picture backgrounds keep
+   working. Rows are one fixed height and run edge to edge: no cards, no gaps. */
+:root[data-ui="next"] .nx {
+  --row: calc(24px * var(--font-scale, 1));
+
+  .nx-top {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    padding: 0 4px 0 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .nx-filter,
+  .nx-rename {
+    min-width: 0;
+    flex: 1 1 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  .nx-filter::placeholder {
+    color: var(--text-faint);
+  }
+  .nx-rename {
+    box-shadow: 0 1px 0 var(--accent, var(--text));
+  }
+  .nx-needs {
+    flex-shrink: 0;
+    padding: 2px 6px;
+    border-radius: var(--radius, 4px);
+    color: var(--st-blocked);
+    font-size: 0.9em;
+    white-space: nowrap;
+  }
+  .nx-needs:hover {
+    background: color-mix(in srgb, var(--st-blocked) 14%, transparent);
+  }
+  .nx-needs[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--st-blocked) 24%, transparent);
+  }
+
+  .nx-list {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
+
+  /* ── rows ── */
+  .nx-row {
+    display: flex;
+    height: var(--row);
+    align-items: center;
+    gap: 5px;
+    padding-right: 4px;
+    cursor: pointer;
+  }
+  .nx-row:hover,
+  .nx-row[data-open="true"] {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+  .nx-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-meta {
+    display: flex;
+    min-width: 0;
+    flex-shrink: 0;
+    gap: 4px;
+    padding-right: 4px;
+    color: var(--text-faint);
+    font-size: 0.85em;
+    white-space: nowrap;
+  }
+  .nx-chevron {
+    display: inline-flex;
+    width: 12px;
+    height: 100%;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+  .nx-chevron:hover {
+    color: var(--text);
+  }
+  .nx-term {
+    display: inline-flex;
+    width: 1.1em;
+    flex-shrink: 0;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+
+  /* The controls take the trailing text's place. Zero width rather than
+     `display: none`, so the keyboard can still reach them. */
+  .nx-actions {
+    display: flex;
+    width: 0;
+    flex-shrink: 0;
+    overflow: hidden;
+    margin-left: -5px;
+  }
+  .nx-row:hover .nx-actions,
+  .nx-row[data-open="true"] .nx-actions,
+  .nx-actions:has(:focus-visible) {
+    width: auto;
+    margin-left: auto;
+  }
+  .nx-row:hover .nx-meta,
+  .nx-row[data-open="true"] .nx-meta,
+  .nx-row:has(.nx-actions :focus-visible) .nx-meta {
+    display: none;
+  }
+  .nx-act {
+    display: inline-flex;
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius, 4px);
+    color: var(--text-soft);
+  }
+  .nx-act:hover {
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    color: var(--text);
+  }
+
+  /* ── machine ── */
+  .nx-machine {
+    padding-left: 4px;
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  section + section .nx-machine {
+    border-top: 1px solid var(--border);
+  }
+
+  /* ── project: the name keeps its width, the branch takes what is left ── */
+  .nx-project {
+    padding-left: 4px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .nx-project .nx-name {
+    flex: 0 1 auto;
+  }
+  .nx-project .nx-meta {
+    flex: 1 1000 0;
+    justify-content: flex-end;
+    font-weight: 400;
+  }
+  .nx-branch {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nx-ahead {
+    color: var(--green);
+  }
+  .nx-behind {
+    color: var(--red);
+  }
+
+  /* ── session ── */
+  .nx-session {
+    padding-left: 20px;
+    color: var(--text-soft);
+  }
+  .nx-session[data-dim="true"] {
+    color: var(--text-faint);
+  }
+  .nx-session[data-on-screen="true"] {
+    box-shadow: inset 2px 0 0 var(--text-faint);
+    color: var(--text);
+  }
+  .nx-session[data-active="true"] {
+    background: color-mix(in srgb, var(--accent, var(--text)) 20%, transparent);
+    box-shadow: inset 2px 0 0 var(--accent, var(--text));
+    color: var(--text);
+  }
+  /* Panes sharing one tab are joined by a line. */
+  .nx-split {
+    position: relative;
+  }
+  .nx-split::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 13px;
+    width: 1px;
+    background: var(--text-faint);
+  }
+
+  /* ── what hangs under a row ── */
+  .nx-sub {
+    display: block;
+    width: 100%;
+    padding: 0 8px 0 22px;
+    color: var(--text-soft);
+    font-size: 0.85em;
+    line-height: 1.5;
+    text-align: left;
+  }
+  .nx-sub .sb-parent {
+    display: block;
+    overflow: hidden;
+    padding-bottom: 3px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-error {
+    padding-bottom: 4px;
+    color: var(--st-blocked);
+  }
+  .nx-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px 8px 22px;
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  .nx-confirm > span {
+    flex-basis: 100%;
+  }
+
+  .nx-flash {
+    animation: nx-flash 1.4s ease-out;
+  }
+
+  /* No hover on a touch screen (rmux-web on a tablet): keep the controls shown. */
+  @media (hover: none) {
+    .nx-actions {
+      width: auto;
+      margin-left: auto;
+    }
+  }
+}
+@keyframes nx-flash {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
