@@ -1,5 +1,5 @@
 import { startHibernateWatch } from "../lib/hibernate-watch";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Metrics } from "../components/Metrics";
@@ -18,6 +18,7 @@ import { readHandsFree, useHandsFree, writeHandsFree } from "../lib/hands-free";
 import type { SessionStatus } from "../lib/workspace-model";
 import { useWorkspace } from "../lib/workspace";
 import { startAttentionWatch } from "../lib/attention";
+import { useProgressEnabled } from "../lib/progress-setting";
 import { useShortcuts } from "../lib/use-shortcuts";
 import { usePrefixKeys } from "../lib/use-prefix-mode";
 import { prefixOwns } from "../lib/prefix-runtime";
@@ -42,7 +43,14 @@ import { Dashboard } from "./Dashboard";
  * app's job is not "edit this folder" — it is "keep several pieces of work
  * moving across several machines, and tell me which one needs me".
  */
-export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType<SidebarProps> }) {
+export type WorkbenchProps = {
+  Sidebar?: ComponentType<SidebarProps>;
+  /** False leaves Progress out of the footer; the TODAY instrument opens it instead. */
+  progressInFooter?: boolean;
+};
+
+export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: WorkbenchProps) {
+  const progressOn = useProgressEnabled();
   // The rail's status for sessions that are not on screen. Started here rather
   // than in a pane, because a pane only exists for a session you can see.
   useEffect(() => startStatusWatch(), []);
@@ -65,7 +73,7 @@ export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType
   useEffect(() => startSessionHistory(), []);
   // One watcher for the whole app: attention is singular, so counting it per
   // pane would credit every mounted session at once. See `lib/attention.ts`.
-  useEffect(() => startAttentionWatch(), []);
+  useEffect(() => (progressOn ? startAttentionWatch() : undefined), [progressOn]);
   // Auto-bridge every server to Redstone when signed in — mounted here, above
   // the panels, so it runs regardless of which panel is open. All guards live
   // inside the engine. See `lib/redstone-auto-bridge.ts`.
@@ -87,7 +95,14 @@ export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType
   const targetOf = useWorkspace((s) => s.targetOf);
 
   const [newMode, setNewMode] = useState<NewMode | null>(null);
-  const [dashboard, setDashboard] = useState(false);
+  const [dashboardOpen, setDashboard] = useState(false);
+  const dashboard = dashboardOpen && progressOn;
+  // Switched off while open: forget it, or switching it on again would reopen it.
+  useEffect(() => {
+    if (!progressOn) setDashboard(false);
+  }, [progressOn]);
+  // Stable, because `useShortcuts` re-registers its listener when this changes.
+  const onProgress = useCallback((open: boolean) => setDashboard(open && progressOn), [progressOn]);
   const [handsFree, setHandsFree] = useState(readHandsFree);
   /**
    * The session hands-free last moved to, shown briefly on its own chip.
@@ -101,7 +116,7 @@ export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType
 
   // The keyboard, bound once for the whole workbench. See `use-shortcuts.ts`
   // for why it is one listener and why it bubbles rather than captures.
-  useShortcuts({ progressOpen: dashboard, onProgress: setDashboard });
+  useShortcuts({ progressOpen: dashboard, onProgress });
   // herdr's prefix layer (`ctrl+b` then a key), on top of the Mod chords above.
   // See `prefix-runtime.ts` for where it intercepts and why.
   usePrefixKeys({
@@ -324,7 +339,7 @@ export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType
               pollers stop (off means off) and no border is left behind. */}
           {!widgetsCollapsed && (
             <ErrorBoundary label="Instruments">
-              <WidgetRail session={activeCtx} />
+              <WidgetRail session={activeCtx} onOpenProgress={progressInFooter ? undefined : () => setDashboard(true)} />
             </ErrorBoundary>
           )}
         </div>
@@ -417,15 +432,17 @@ export function Workbench({ Sidebar = WorkspaceRail }: { Sidebar?: ComponentType
               {wentTo ? `→ ${wentTo}` : "HANDS-FREE"}
             </button>
 
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setDashboard((on) => !on)}
-              title="Tasks, time, charts and goals across every session"
-              style={{ color: dashboard ? "var(--text)" : undefined, background: dashboard ? "var(--hover)" : undefined }}
-            >
-              PROGRESS
-            </button>
+            {progressInFooter && progressOn && (
+              <button
+                type="button"
+                className="chip"
+                onClick={() => setDashboard((on) => !on)}
+                title="Tasks, time, charts and goals across every session"
+                style={{ color: dashboard ? "var(--text)" : undefined, background: dashboard ? "var(--hover)" : undefined }}
+              >
+                PROGRESS
+              </button>
+            )}
 
             <TransfersControl />
 

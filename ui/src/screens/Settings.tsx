@@ -9,6 +9,7 @@ import { UpdatesPanel } from "../components/UpdateStrip";
 import { RedstonePanel } from "../components/RedstonePanel";
 import { AppearancePanel } from "../components/AppearancePanel";
 import { NotificationsPanel } from "../components/NotificationsPanel";
+import { ProgressPanel } from "../components/ProgressPanel";
 import { EditorPanel } from "../components/EditorPanel";
 import { ConnectionsPanel } from "../components/ConnectionsPanel";
 import { CommandLinePanel } from "../components/CommandLinePanel";
@@ -27,6 +28,7 @@ type Section =
   | "redstone"
   | "notifications"
   | "editor"
+  | "progress"
   | "connections"
   | "cli"
   | "shortcuts"
@@ -40,6 +42,7 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: "redstone", label: "REDSTONE", blurb: "Let its agent drive a server's sessions" },
   { id: "notifications", label: "NOTIFICATIONS", blurb: "When a session wants you" },
   { id: "editor", label: "EDITOR", blurb: "Whether edits save themselves" },
+  { id: "progress", label: "PROGRESS", blurb: "Track tasks, time and goals" },
   { id: "connections", label: "CONNECTIONS", blurb: "What rmux may change on a host" },
   { id: "cli", label: "COMMAND LINE", blurb: "Use rmux from any terminal" },
   { id: "shortcuts", label: "SHORTCUTS", blurb: "Move around without the mouse" },
@@ -145,6 +148,11 @@ export function Settings() {
           {section === "editor" && (
             <ErrorBoundary label="Editor">
               <EditorPanel />
+            </ErrorBoundary>
+          )}
+          {section === "progress" && (
+            <ErrorBoundary label="Progress">
+              <ProgressPanel />
             </ErrorBoundary>
           )}
           {section === "connections" && (

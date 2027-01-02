@@ -10,5 +10,5 @@ import "./next.css";
  * workspace format must not change here, or switching back would lose sessions.
  */
 export function NextApp() {
-  return <CurrentApp Sidebar={Sidebar} />;
+  return <CurrentApp Sidebar={Sidebar} progressInFooter={false} />;
 }

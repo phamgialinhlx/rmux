@@ -1,11 +1,10 @@
-import { useEffect, type ComponentType } from "react";
+import { useEffect } from "react";
 
-import { Workbench } from "./screens/Workbench";
+import { Workbench, type WorkbenchProps } from "./screens/Workbench";
 import { SshPrompt } from "./components/SshPrompt";
 import { SshKeyOffer } from "./components/SshKeyOffer";
 import { hasBackend } from "./lib/api";
 import { isWeb } from "./lib/bridge";
-import type { SidebarProps } from "./components/WorkspaceRail";
 import { isMac } from "./lib/shortcuts";
 import { requestQuickSwitch } from "./lib/quick-switch";
 import { startControlBridge } from "./lib/control";
@@ -18,9 +17,9 @@ import { startNotifications } from "./lib/notify";
  * direct SSH connection from this machine to the target. The app opens straight
  * into the workbench.
  *
- * `Sidebar` lets the new UI (`next/App.tsx`) replace that one area.
+ * The props are how the new UI (`next/App.tsx`) replaces one area at a time.
  */
-export function App({ Sidebar }: { Sidebar?: ComponentType<SidebarProps> }) {
+export function App(props: WorkbenchProps) {
   // rmux's backend face. Started here rather than lazily, because a client is
   // free to connect before the operator has touched anything — and it must find
   // the session list already mirrored rather than empty.
@@ -60,7 +59,7 @@ export function App({ Sidebar }: { Sidebar?: ComponentType<SidebarProps> }) {
 
   return (
     <>
-      <Workbench Sidebar={Sidebar} />
+      <Workbench {...props} />
       {/* Mounted above everything: ssh can ask for a credential at any moment,
           including while working locally. */}
       {hasBackend() && <SshPrompt />}
