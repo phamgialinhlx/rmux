@@ -4,9 +4,26 @@
  * on top of `fixture-server.mjs`; the mobile fixture never loads it, so the
  * mobile renderlint run and its screenshots do not change.
  *
- * Edits are kept in memory and lost when the dev server restarts. As in
+ * Edits are kept in memory and lost when the dev server restarts, except your
+ * CSS, which is a real file in the temp folder. As in
  * `fixture-server.mjs`: every name here is invented — this repository is public.
  */
+
+import { existsSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** A real file, so editing it in another program can be tried too. */
+const USER_CSS = join(tmpdir(), "rmux-fixture.css");
+const userCss = () => ({ css: existsSync(USER_CSS) ? readFileSync(USER_CSS, "utf8") : null, path: USER_CSS });
+function watchUserCss(broadcast) {
+  unwatchFile(USER_CSS);
+  watchFile(USER_CSS, { interval: 300 }, () => {
+    const now = userCss();
+    if (now.css !== watchUserCss.seen) broadcast("user-css-changed", now);
+    watchUserCss.seen = now.css;
+  });
+}
 
 const REDIRECT = `/** Where to send someone after they sign in. */
 export function safeRedirect(target: string | undefined, fallback = "/dashboard"): string {
@@ -169,6 +186,20 @@ export function desktopAnswers() {
     host_hibernated: () => ({ hibernated: [] }),
     claude_fallback_log: () => ({ switches: [], bindings: [] }),
     ssh_config_hosts: () => [{ alias: "devbox", hostname: "devbox.example.com", user: "dev" }, { alias: "vpnbox" }],
+
+    user_css_read: (_args, broadcast) => {
+      watchUserCss(broadcast);
+      const now = userCss();
+      watchUserCss.seen = now.css;
+      return now;
+    },
+    user_css_write: ({ css, expected }, broadcast) => {
+      if (userCss().css !== expected) throw new Error("The file was changed outside rmux, so this edit was not saved.");
+      writeFileSync(USER_CSS, css);
+      watchUserCss.seen = css;
+      broadcast("user-css-changed", userCss());
+      return userCss();
+    },
 
     theme_state: () => themes,
     theme_set_active: ({ name }, broadcast) => {

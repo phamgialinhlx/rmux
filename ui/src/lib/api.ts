@@ -3,6 +3,9 @@ import { hasBackend, invoke, isTauri, type Channel } from "./bridge";
 import type { Theme } from "./theme";
 import type { UpdateStatus } from "./updates";
 
+/** `~/.rmux/rmux.css`; `css` is null when there is no file. */
+export type UserCssFile = { css: string | null; path: string };
+
 /**
  * The theme config as Rust serves it: which theme is active, plus only the
  * operator's saved themes. The UI merges its code-defined built-ins on top — a
@@ -836,6 +839,11 @@ export const api = {
   themeSetAuto: (autoSwitch: boolean, lightName: string, darkName: string) =>
     call<ThemeState>("theme_set_auto", { autoSwitch, lightName, darkName }),
   themeDelete: (name: string) => call<ThemeState>("theme_delete", { name }),
+
+  // --- the operator's own stylesheet (`src-tauri/src/user_css.rs`) -----------
+  userCssRead: () => call<UserCssFile>("user_css_read"),
+  /** Refused unless the file still holds `expected` (null: no file). */
+  userCssWrite: (css: string, expected: string | null) => call<UserCssFile>("user_css_write", { css, expected }),
 
   // --- the Claude credential ------------------------------------------------
   //

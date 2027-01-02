@@ -9,6 +9,7 @@ import { UpdatesPanel } from "../components/UpdateStrip";
 import { RedstonePanel } from "../components/RedstonePanel";
 import { AppearancePanel } from "../components/AppearancePanel";
 import { NotificationsPanel } from "../components/NotificationsPanel";
+import { CustomizePanel } from "../components/CustomizePanel";
 import { FeaturesPanel } from "../components/FeaturesPanel";
 import { EditorPanel } from "../components/EditorPanel";
 import { ConnectionsPanel } from "../components/ConnectionsPanel";
@@ -29,6 +30,7 @@ type Section =
   | "notifications"
   | "editor"
   | "features"
+  | "customize"
   | "connections"
   | "cli"
   | "shortcuts"
@@ -47,6 +49,7 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: "cli", label: "COMMAND LINE", blurb: "Use rmux from any terminal" },
   { id: "shortcuts", label: "SHORTCUTS", blurb: "Move around without the mouse" },
   { id: "appearance", label: "APPEARANCE", blurb: "Colours, backdrop and interface scale" },
+  { id: "customize", label: "CUSTOMIZE", blurb: "Sizes, and your own CSS file" },
   { id: "diagnostics", label: "DIAGNOSTICS", blurb: "Export the log when something breaks" },
   { id: "updates", label: "UPDATES", blurb: "This version, and getting the next one" },
 ];
@@ -148,6 +151,11 @@ export function Settings() {
           {section === "editor" && (
             <ErrorBoundary label="Editor">
               <EditorPanel />
+            </ErrorBoundary>
+          )}
+          {section === "customize" && (
+            <ErrorBoundary label="Customize">
+              <CustomizePanel />
             </ErrorBoundary>
           )}
           {section === "features" && (

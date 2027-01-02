@@ -338,65 +338,19 @@ pub fn theme_delete<R: Runtime>(
 
 /* --------------------------------------------------------------- watcher */
 
-/// Watch the config directory so an external hand-edit of `theme.toml` repaints
-/// the running app. Best-effort: a machine where the watch cannot be set up still
-/// runs, it just does not pick up edits until the next launch.
+/// Repaint the running app when `theme.toml` is edited outside it.
 pub fn start_watcher<R: Runtime>(app: AppHandle<R>) {
-    use notify::{EventKind, RecursiveMode, Watcher};
-
     let Ok(path) = config_path() else { return };
-    let Some(dir) = path.parent().map(PathBuf::from) else { return };
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut watcher = match notify::recommended_watcher(move |res| {
-        let _ = tx.send(res);
-    }) {
-        Ok(w) => w,
-        Err(e) => {
-            tracing::warn!(error = %e, "theme watcher unavailable — hand-edits need a relaunch");
+    crate::config_watch::watch(path.clone(), move || {
+        // Ignore our own writes: compare the file's current bytes to the last
+        // ones we wrote. Equal → this is the echo of an in-app save, which the
+        // caller already applied; skip it.
+        let Ok(current) = std::fs::read_to_string(&path) else { return };
+        if app.state::<ThemeStore>().last_written.lock().as_deref() == Some(current.as_str()) {
             return;
         }
-    };
-    // The directory, not the file: editors that save by writing a temp file and
-    // renaming over the original change the inode, and a watch on the file itself
-    // would go deaf after the first such save.
-    if let Err(e) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
-        tracing::warn!(error = %e, "could not watch the config dir for theme edits");
-        return;
-    }
-
-    std::thread::spawn(move || {
-        // Hold the watcher for the life of the thread; dropping it stops the watch.
-        let _watcher = watcher;
-        for res in rx {
-            let Ok(event) = res else { continue };
-            let touches = event.paths.iter().any(|p| p == &path);
-            let relevant = matches!(
-                event.kind,
-                EventKind::Modify(_) | EventKind::Create(_) | EventKind::Any
-            );
-            if !touches || !relevant {
-                continue;
-            }
-
-            // Ignore our own writes: compare the file's current bytes to the last
-            // ones we wrote. Equal → this is the echo of an in-app save, which the
-            // caller already applied; skip it.
-            let Ok(current) = std::fs::read_to_string(&path) else { continue };
-            {
-                let store = app.state::<ThemeStore>();
-                let last = store.last_written.lock();
-                if last.as_deref() == Some(current.as_str()) {
-                    continue;
-                }
-            }
-
-            let file: ThemeFile = toml::from_str(&current).unwrap_or_default();
-            let _ = app.emit(THEME_CHANGED, to_state(file));
-        }
+        let file: ThemeFile = toml::from_str(&current).unwrap_or_default();
+        let _ = app.emit(THEME_CHANGED, to_state(file));
     });
 }
 

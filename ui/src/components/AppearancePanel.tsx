@@ -7,7 +7,6 @@ import { convertFileSrc } from "../lib/bridge";
 
 import { api, isTauri } from "../lib/api";
 import { BackgroundPicker } from "./BackgroundPicker";
-import { loadUserCss, saveUserCss } from "../lib/user-css";
 import { gpuRendering, setGpuRendering } from "../lib/terminal-theme";
 import {
   type Theme,
@@ -674,7 +673,7 @@ export function AppearancePanel() {
         <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
           Everything about how rmux looks: the colours it is drawn from, the typefaces, the
           backdrop behind the window, and the interface scale. Nothing here is written until you
-          press Apply — except the two live controls at the bottom.
+          press Apply — except the live control at the bottom. Sizes and your own CSS are in Customize.
         </p>
       </header>
 
@@ -962,26 +961,23 @@ export function AppearancePanel() {
       </button>
 
       {/*
-        The two controls that follow take effect as you type — a stylesheet you
-        cannot see take effect is one you cannot debug — while everything above
+        The control that follows takes effect at once, while everything above
         stages into the Apply bar. The boundary is labelled rather than guessed.
       */}
       <div className="flex flex-col gap-1 pt-2">
-        <span className="micro">APPLIED AS YOU TYPE</span>
+        <span className="micro">APPLIED STRAIGHT AWAY</span>
         <span className="data text-[10px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-          These two take effect immediately — no Apply. Their whole value is seeing the result
-          while you change them.
+          This takes effect immediately — no Apply. Its whole value is seeing the result while you
+          change it.
         </span>
       </div>
 
       <TerminalRendering />
 
-      <UserCss />
-
       {/*
         The Apply bar is the **last child** deliberately: `sticky bottom-0` only
         pins to the bottom of the scroll area if nothing follows it. It used to sit
-        above the two live controls, so scrolling down to them un-stuck it and it
+        above the live controls, so scrolling down to them un-stuck it and it
         drifted up the page. As the final element it stays pinned while the rest of
         the panel scrolls under it.
       */}
@@ -1166,63 +1162,6 @@ function LiquidGlass({
         </label>
       )}
     </div>
-  );
-}
-
-/**
- * Your own stylesheet, on top of everything.
- *
- * Applied live as it is typed rather than behind a Save, because CSS is the one
- * kind of setting where the result *is* the feedback — a rule you cannot see
- * take effect is a rule you cannot debug. It is stored on every keystroke too,
- * debounced by nothing: this is a text box someone visits occasionally, not a
- * hot path.
- *
- * See `lib/user-css.ts` for why this is safe in a webview that can reach IPC,
- * and why it works at all without a Chromium extension.
- */
-function UserCss() {
-  const [css, setCss] = useState(loadUserCss);
-
-  return (
-    <section
-      className="flex flex-col gap-2"
-      style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-    >
-      <h2 className="kicker">CUSTOM CSS</h2>
-      <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-        Applied last, so it wins. Everything in the design system is a CSS variable — start with{" "}
-        <span style={{ color: "var(--text)" }}>:root &#123; --text: #fff; &#125;</span> and inspect
-        the app for the rest.
-      </p>
-      <textarea
-        value={css}
-        spellCheck={false}
-        rows={8}
-        onChange={(e) => {
-          setCss(e.target.value);
-          saveUserCss(e.target.value);
-        }}
-        placeholder={":root { --app-blur: 30px; }"}
-        className="data inset w-full resize-y px-2 py-[6px] text-[11px] leading-relaxed outline-none"
-        style={{
-          border: "1px solid var(--border-strong)",
-          color: "var(--text)",
-          background: "transparent",
-          minHeight: 140,
-        }}
-      />
-      <button
-        type="button"
-        className="btn self-start"
-        onClick={() => {
-          setCss("");
-          saveUserCss("");
-        }}
-      >
-        Clear
-      </button>
-    </section>
   );
 }
 

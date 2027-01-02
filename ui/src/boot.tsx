@@ -8,7 +8,8 @@ import "./styles/layout.css";
 import { App } from "./App";
 import { Settings } from "./screens/Settings";
 import { applyAppearance } from "./components/AppearancePanel";
-import { applyUserCss } from "./lib/user-css";
+import { startSizes } from "./lib/sizes";
+import { initUserCss, paintUserCssEarly, repaintUserCss } from "./lib/user-css";
 import { applyCachedThemeEarly, initTheme } from "./lib/theme-runtime";
 import { bench, syncDebugLogging } from "./lib/debug-log";
 import { syncMoshAutoInstall } from "./lib/mosh-install";
@@ -40,10 +41,6 @@ void initTheme();
 for (const type of ["dragover", "drop"] as const) {
   window.addEventListener(type, (event) => event.preventDefault());
 }
-// Last, so it sits after the design system in document order — which is the
-// whole mechanism by which it overrides anything.
-applyUserCss();
-
 /*
  * One bundle, two windows.
  *
@@ -58,6 +55,14 @@ applyUserCss();
  */
 const isSettingsWindow =
   new URLSearchParams(window.location.search).get("window") === "settings";
+
+// The operator's own CSS goes last, so it overrides everything above. Never in
+// Settings: a rule that hides the app must not hide the switch that undoes it.
+if (!isSettingsWindow) {
+  startSizes();
+  paintUserCssEarly();
+}
+void initUserCss();
 
 /*
  * Pause every infinite animation while the window is hidden. The design leans on
@@ -100,6 +105,7 @@ if (isSettingsWindow) {
   void import("./next/App").then(
     ({ NextApp }) => {
       document.documentElement.dataset.ui = "next";
+      repaintUserCss();
       render(<NextApp />);
     },
     (e: unknown) => {
