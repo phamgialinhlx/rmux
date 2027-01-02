@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { PaneRef, SessionStatus } from "./workspace-model";
 
@@ -212,7 +212,33 @@ export function readHandsFree(): boolean {
   }
 }
 
+// Held here as well as stored, so a full localStorage cannot stop the switch.
+let current: boolean | null = null;
+const listeners = new Set<() => void>();
+const handsFreeOn = (): boolean => (current ??= readHandsFree());
+
+/** The mode, live: the bottom bar and the Settings window both switch it. */
+export function useHandsFreeOn(): boolean {
+  return useSyncExternalStore(subscribeHandsFree, handsFreeOn);
+}
+
+function subscribeHandsFree(fn: () => void): () => void {
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== KEY && e.key !== null) return;
+    current = readHandsFree();
+    fn();
+  };
+  listeners.add(fn);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(fn);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function writeHandsFree(on: boolean): void {
+  current = on;
+  for (const fn of listeners) fn();
   try {
     if (on) localStorage.setItem(KEY, "1");
     else localStorage.removeItem(KEY);

@@ -14,7 +14,9 @@ import { TransfersControl } from "../components/Transfers";
 import { SyncControl } from "../components/SyncControl";
 import { UpdateStrip } from "../components/UpdateStrip";
 import { visibleLeaves } from "../lib/layout-tree";
-import { readHandsFree, useHandsFree, writeHandsFree } from "../lib/hands-free";
+import { useHandsFree, useHandsFreeOn, writeHandsFree } from "../lib/hands-free";
+import { useBarItems } from "../lib/bottom-bar";
+import { publishShownUi, type UiVersion } from "../lib/ui-version";
 import type { SessionStatus } from "../lib/workspace-model";
 import { useWorkspace } from "../lib/workspace";
 import { startAttentionWatch } from "../lib/attention";
@@ -45,12 +47,14 @@ import { Dashboard } from "./Dashboard";
  */
 export type WorkbenchProps = {
   Sidebar?: ComponentType<SidebarProps>;
-  /** False leaves Progress out of the footer; the TODAY instrument opens it instead. */
-  progressInFooter?: boolean;
+  /** Which UI this is, for the few defaults that differ. */
+  ui?: UiVersion;
 };
 
-export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: WorkbenchProps) {
+export function Workbench({ Sidebar = WorkspaceRail, ui = "current" }: WorkbenchProps) {
   const progressOn = useProgressEnabled();
+  const bar = useBarItems(ui);
+  useEffect(() => publishShownUi(ui), [ui]);
   // The rail's status for sessions that are not on screen. Started here rather
   // than in a pane, because a pane only exists for a session you can see.
   useEffect(() => startStatusWatch(), []);
@@ -103,7 +107,7 @@ export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: 
   }, [progressOn]);
   // Stable, because `useShortcuts` re-registers its listener when this changes.
   const onProgress = useCallback((open: boolean) => setDashboard(open && progressOn), [progressOn]);
-  const [handsFree, setHandsFree] = useState(readHandsFree);
+  const handsFree = useHandsFreeOn();
   /**
    * The session hands-free last moved to, shown briefly on its own chip.
    *
@@ -339,7 +343,7 @@ export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: 
               pollers stop (off means off) and no border is left behind. */}
           {!widgetsCollapsed && (
             <ErrorBoundary label="Instruments">
-              <WidgetRail session={activeCtx} onOpenProgress={progressInFooter ? undefined : () => setDashboard(true)} />
+              <WidgetRail session={activeCtx} onOpenProgress={bar.progress ? undefined : () => setDashboard(true)} />
             </ErrorBoundary>
           )}
         </div>
@@ -406,33 +410,33 @@ export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: 
             {/* Hands-free. In the footer beside the other whole-workbench
                 switches, because it changes how the app behaves rather than
                 what a pane shows — and because a mode you cannot see the state
-                of is a mode you turn on by accident and never find again. */}
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={handsFree}
-              onClick={() => {
-                const next = !handsFree;
-                setHandsFree(next);
-                writeHandsFree(next);
-              }}
-              title={
-                handsFree
-                  ? "Hands-free is on — the cursor moves to a session as it finishes or asks. It waits while you are typing."
-                  : "Hands-free: put the cursor in an on-screen pane as soon as its session finishes or asks you something"
-              }
-              style={{
-                color: handsFree ? "var(--text)" : undefined,
-                background: handsFree ? "var(--hover)" : undefined,
-              }}
-            >
-              {/* Names where it went, then goes quiet. A mode that narrates
-                  every move becomes noise; one that never explains a jump
-                  leaves you wondering what you pressed. */}
-              {wentTo ? `→ ${wentTo}` : "HANDS-FREE"}
-            </button>
+                of is a mode you turn on by accident and never find again.
+                Hidden in Settings, it still appears while it names a move: a
+                cursor that jumps with no reason given reads as a fault. */}
+            {(bar.handsFree || wentTo) && (
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={handsFree}
+                onClick={() => writeHandsFree(!handsFree)}
+                title={
+                  handsFree
+                    ? "Hands-free is on — the cursor moves to a session as it finishes or asks. It waits while you are typing."
+                    : "Hands-free: put the cursor in an on-screen pane as soon as its session finishes or asks you something"
+                }
+                style={{
+                  color: handsFree ? "var(--text)" : undefined,
+                  background: handsFree ? "var(--hover)" : undefined,
+                }}
+              >
+                {/* Names where it went, then goes quiet. A mode that narrates
+                    every move becomes noise; one that never explains a jump
+                    leaves you wondering what you pressed. */}
+                {wentTo ? `→ ${wentTo}` : "HANDS-FREE"}
+              </button>
+            )}
 
-            {progressInFooter && progressOn && (
+            {bar.progress && progressOn && (
               <button
                 type="button"
                 className="chip"
@@ -448,9 +452,11 @@ export function Workbench({ Sidebar = WorkspaceRail, progressInFooter = true }: 
 
             <SyncControl />
 
-            <div className="flex items-center gap-1">
-              <SavedViews />
-            </div>
+            {bar.layouts && (
+              <div className="flex items-center gap-1">
+                <SavedViews />
+              </div>
+            )}
 
             {activeTarget && <Metrics target={activeTarget} />}
 

@@ -29,3 +29,23 @@ export function uiVersion(): UiVersion {
   }
   return resolveUiVersion(window.location.search, saved);
 }
+
+const SHOWN_KEY = "rmux.ui.shown";
+
+/** The workbench says which UI it is, because Settings is a separate window and
+ *  a few defaults differ between the two. */
+export function publishShownUi(ui: UiVersion): void {
+  try {
+    localStorage.setItem(SHOWN_KEY, ui);
+  } catch {
+    // Settings then describes the current UI's defaults.
+  }
+}
+
+export function lastShownUi(): UiVersion {
+  try {
+    return parse(localStorage.getItem(SHOWN_KEY)) ?? "current";
+  } catch {
+    return "current";
+  }
+}
