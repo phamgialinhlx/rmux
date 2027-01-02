@@ -15,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use crate::daemon;
 use crate::ipc;
 use crate::protocol::{Binding, BindingReport, Frame, Hello};
+use crate::relay::End;
 
 /// How a client attach behaves beyond the bare protocol.
 #[derive(Clone, Debug, Default)]
@@ -133,174 +134,26 @@ pub async fn attach_with(
     // Registered so `rmux detach`, typed *inside* the session, can find this
     // client. Only a CLI attach registers, so the app's views are never detached.
     let _client = options.detach.map(|_| crate::cli::ClientRecord::register(&session));
-    let (detach_tx, mut detach_rx) = tokio::sync::mpsc::channel::<()>(1);
-    #[cfg(unix)]
-    if options.detach.is_some() {
-        let tx = detach_tx.clone();
-        tokio::spawn(async move {
-            let Ok(mut usr1) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())
-            else {
-                return;
-            };
-            if usr1.recv().await.is_some() {
-                let _ = tx.send(()).await;
-            }
-        });
-    }
-    let mut filter = options.detach.map(crate::detach::Filter::new);
-    let mut stdin = tokio::io::stdin();
-    let mut stdout = tokio::io::stdout();
+    let filter = options.detach.map(crate::detach::Filter::new);
+    let end = crate::relay::run(reader.unsplit(writer), buf, filter).await?;
 
-    // Window changes have to be forwarded explicitly.
-    //
-    // Resizing rmux resizes the local PTY, and `ssh` passes that on to *this*
-    // process's terminal — but the shell lives in the daemon, on the far side of
-    // a socket that knows nothing about signals. Without this, a full-screen
-    // program keeps drawing at the size it started with and the display is
-    // wrong until it is restarted.
-    let (resize_tx, mut resize_rx) = tokio::sync::mpsc::channel::<(u16, u16)>(4);
-    #[cfg(unix)]
-    tokio::spawn(async move {
-        let Ok(mut winch) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
-        else {
-            return;
-        };
-        while winch.recv().await.is_some() {
-            if let Some(size) = crate::tty::window_size()
-                && resize_tx.send(size).await.is_err()
-            {
-                break;
-            }
-        }
-    });
-    #[cfg(not(unix))]
-    drop(resize_tx);
-
-    // stdin → daemon, plus window changes.
-    //
-    // Both go down the same socket, so they are driven by one task — two tasks
-    // would need to share the writer behind a lock, and that lock would sit on
-    // the keystroke path.
-    let to_daemon = tokio::spawn(async move {
-        let mut chunk = [0u8; 8192];
-        // Reused: keystrokes are small but frequent, and this is the path whose
-        // latency the user feels directly.
-        let mut frame = Vec::with_capacity(8 * 1024 + 5);
-
-        loop {
-            tokio::select! {
-                // Biased towards input: a burst of resize events during a window
-                // drag must never starve typing.
-                biased;
-
-                read = stdin.read(&mut chunk) => {
-                    let Ok(n) = read else { break };
-                    if n == 0 {
-                        break;
-                    }
-                    let (bytes, detach) = match filter.as_mut() {
-                        Some(f) => {
-                            let out = f.feed(&chunk[..n]);
-                            (std::borrow::Cow::Owned(out.forward), out.detach)
-                        }
-                        None => (std::borrow::Cow::Borrowed(&chunk[..n]), false),
-                    };
-                    if !bytes.is_empty() {
-                        crate::protocol::encode_data_into(&mut frame, &bytes);
-                        if writer.write_all(&frame).await.is_err() {
-                            break;
-                        }
-                    }
-                    if detach {
-                        let _ = writer.flush().await;
-                        let _ = detach_tx.send(()).await;
-                        break;
-                    }
-                }
-
-                Some((cols, rows)) = resize_rx.recv() => {
-                    if writer.write_all(&Frame::Resize { cols, rows }.encode()).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
-
-    // daemon → stdout.
-    let mut code = 0;
-    let mut detached = false;
-    'outer: loop {
-        let mut chunk = [0u8; 8192];
-        let n = tokio::select! {
-            read = reader.read(&mut chunk) => read?,
-            // Disabled once every sender is gone (stdin closed, no signal task):
-            // a `None` does not match, so the output keeps draining as before.
-            Some(()) = detach_rx.recv() => {
-                detached = true;
-                break 'outer;
-            }
-        };
-        if n == 0 {
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-
-        while let Some((frame, used)) = Frame::decode(&buf)? {
-            buf.drain(..used);
-            match frame {
-                Frame::Data(bytes) => {
-                    stdout.write_all(&bytes).await?;
-                    // Flushed per frame: buffering here would add latency to the
-                    // one path that must feel instant.
-                    stdout.flush().await?;
-                }
-                Frame::Exited { code: exit } => {
-                    code = exit;
-                    break 'outer;
-                }
-                // The daemon never sends these to an *attached* client —
-                // `Sessions` is answered during the handshake of a `list`
-                // connection, which never reaches this loop.
-                Frame::Hello(_)
-                | Frame::Resize { .. }
-                | Frame::Kill { .. }
-                | Frame::SetEnv(_)
-                | Frame::SetKindEnv { .. }
-                | Frame::List
-                | Frame::Sessions(_)
-                | Frame::Write { .. }
-                | Frame::Ack { .. }
-                | Frame::Read { .. }
-                | Frame::Scrollback(_)
-                | Frame::SetNamedEnv { .. }
-                | Frame::HelloBound { .. }
-                | Frame::Refused { .. }
-                | Frame::GetBinding { .. }
-                | Frame::BindingIs(_)
-                | Frame::Switch { .. } => {}
-            }
-        }
-    }
-
-    to_daemon.abort();
-    if detached {
+    if end == End::Detached {
         // Undo the modes a TUI may have left the *local* terminal in — the
         // session still has them; this terminal is going back to a shell.
         // Alternate screen, hidden cursor, mouse reporting, bracketed paste.
-        stdout
-            .write_all(b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l")
-            .await?;
-        stdout.flush().await?;
+        let mut stdout = std::io::stdout();
+        std::io::Write::write_all(
+            &mut stdout,
+            b"\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l",
+        )?;
+        std::io::Write::flush(&mut stdout)?;
         drop(raw);
         let label = options.label.unwrap_or(session);
         println!("[detached (from session {label})]");
         return Ok(ExitCode::SUCCESS);
     }
     drop(raw);
-    Ok(if code == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+    Ok(if end == End::Exited(0) { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// Read the daemon's answer to a [`Frame::HelloBound`], leaving anything after
