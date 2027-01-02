@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
 import { SIDEBAR_SIZES, setSize, useSizes } from "../lib/sizes";
-import { lastShownUi } from "../lib/ui-version";
 import { rootVariables, saveUserCss, setUserCssOff, useUserCss } from "../lib/user-css";
 
 const STARTER = `/* rmux.css — your own styles, applied on top of rmux as soon as you save.
@@ -13,34 +12,19 @@ const STARTER = `/* rmux.css — your own styles, applied on top of rmux as soon
 }
 `;
 
-/** Settings › Customize: sizes, and the operator's own stylesheet. */
-export function CustomizePanel() {
+/** Settings › Appearance › Sizes. */
+export function SizesPanel() {
   const file = useUserCss();
-  // Only the new UI reads these sizes; elsewhere the sliders would do nothing.
-  const [nextUi] = useState(() => lastShownUi() === "next");
   const overridden = useMemo(() => (file.off ? new Set<string>() : rootVariables(file.css)), [file.css, file.off]);
-
-  return (
-    <section className="flex max-w-[560px] flex-col gap-5">
-      <header className="flex flex-col gap-1">
-        <h2 className="kicker">CUSTOMIZE</h2>
-        <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-          Changes show in the main window straight away. Colours and fonts are in Appearance.
-        </p>
-      </header>
-      {nextUi && <Sizes overridden={overridden} />}
-      <CssFile />
-    </section>
-  );
-}
-
-function Sizes({ overridden }: { overridden: Set<string> }) {
   const sizes = useSizes();
   const [failed, setFailed] = useState(false);
   const set = (name: string, value: number | null) => setFailed(!setSize(name, value));
 
   return (
-    <div className="flex flex-col gap-3" style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+    <section className="flex max-w-[560px] flex-col gap-3">
+      <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
+        Changes show in the main window straight away.
+      </p>
       <span className="micro" style={{ color: "var(--text)" }}>
         SIDEBAR
       </span>
@@ -66,7 +50,7 @@ function Sizes({ overridden }: { overridden: Set<string> }) {
             </div>
             {inFile ? (
               <span className="data text-[10px] leading-relaxed" style={{ color: "var(--warn)" }}>
-                Set by your CSS as {size.name}, which wins over this page.
+                Set by your CSS as {size.name}, which wins over this slider.
               </span>
             ) : (
               <>
@@ -88,7 +72,7 @@ function Sizes({ overridden }: { overridden: Set<string> }) {
         );
       })}
       {failed && <Problem>Could not save that change. Storage is full.</Problem>}
-    </div>
+    </section>
   );
 }
 
@@ -98,7 +82,8 @@ const Problem = ({ children }: { children: string }) => (
   </p>
 );
 
-function CssFile() {
+/** Settings › Appearance › Your CSS. */
+export function CssPanel() {
   const file = useUserCss();
   /** What is in the box while it differs from the file; `null` follows the file. */
   const [draft, setDraft] = useState<string | null>(null);
@@ -140,10 +125,7 @@ function CssFile() {
   };
 
   return (
-    <div className="flex flex-col gap-2" style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-      <span className="micro" style={{ color: "var(--text)" }}>
-        YOUR CSS
-      </span>
+    <section className="flex max-w-[560px] flex-col gap-2">
       <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
         {file.path ? (
           <>
@@ -202,6 +184,6 @@ function CssFile() {
         </span>
       </label>
       {offFailed && <Problem>Could not save that change. Storage is full.</Problem>}
-    </div>
+    </section>
   );
 }

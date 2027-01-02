@@ -2,9 +2,9 @@
 
 Three places, each winning over the one before it:
 
-1. **Settings › Appearance**: theme, colours, fonts, background. Themes are saved in `~/.rmux/theme.toml`.
-2. **Settings › Customize**: sizes.
-3. **`~/.rmux/rmux.css`**: your own CSS. Edit it in Settings › Customize or any editor; it applies when you save. In rmux-web there is no file, and your CSS is kept in the browser.
+1. **Settings › Appearance › Theme**: theme, colours, fonts, background. Themes are saved in `~/.rmux/theme.toml`.
+2. **Settings › Appearance › Sizes**: sizes.
+3. **`~/.rmux/rmux.css`**: your own CSS. Edit it in Settings › Appearance › Your CSS or any editor; it applies when you save. In rmux-web there is no file, and your CSS is kept in the browser.
 
 If a rule breaks the main window, open Settings (it never uses your CSS) and turn off **Apply my CSS**, or delete the file.
 
@@ -28,7 +28,7 @@ These apply to the new UI.
 | `--sidebar-indent` | 20px | How far sessions sit in from their project |
 | `--sidebar-server-gap` | 0px | Empty space above each server after the first |
 
-The row height and text size are also scaled by Settings › Appearance › Text size.
+The row height and text size are also scaled by **Text size** in the Theme tab.
 
 ## Colours and fonts
 

@@ -7,9 +7,8 @@ import { ModelProfilesPanel } from "../components/ModelProfilesPanel";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
 import { UpdatesPanel } from "../components/UpdateStrip";
 import { RedstonePanel } from "../components/RedstonePanel";
-import { AppearancePanel } from "../components/AppearancePanel";
+import { AppearanceSection } from "../components/AppearanceSection";
 import { NotificationsPanel } from "../components/NotificationsPanel";
-import { CustomizePanel } from "../components/CustomizePanel";
 import { FeaturesPanel } from "../components/FeaturesPanel";
 import { EditorPanel } from "../components/EditorPanel";
 import { ConnectionsPanel } from "../components/ConnectionsPanel";
@@ -30,7 +29,6 @@ type Section =
   | "notifications"
   | "editor"
   | "features"
-  | "customize"
   | "connections"
   | "cli"
   | "shortcuts"
@@ -48,8 +46,7 @@ const SECTIONS: { id: Section; label: string; blurb: string }[] = [
   { id: "connections", label: "CONNECTIONS", blurb: "What rmux may change on a host" },
   { id: "cli", label: "COMMAND LINE", blurb: "Use rmux from any terminal" },
   { id: "shortcuts", label: "SHORTCUTS", blurb: "Move around without the mouse" },
-  { id: "appearance", label: "APPEARANCE", blurb: "Colours, backdrop and interface scale" },
-  { id: "customize", label: "CUSTOMIZE", blurb: "Sizes, and your own CSS file" },
+  { id: "appearance", label: "APPEARANCE", blurb: "Theme, sizes and your own CSS" },
   { id: "diagnostics", label: "DIAGNOSTICS", blurb: "Export the log when something breaks" },
   { id: "updates", label: "UPDATES", blurb: "This version, and getting the next one" },
 ];
@@ -153,11 +150,6 @@ export function Settings() {
               <EditorPanel />
             </ErrorBoundary>
           )}
-          {section === "customize" && (
-            <ErrorBoundary label="Customize">
-              <CustomizePanel />
-            </ErrorBoundary>
-          )}
           {section === "features" && (
             <ErrorBoundary label="Features">
               <FeaturesPanel />
@@ -181,7 +173,7 @@ export function Settings() {
           )}
           {section === "appearance" && (
             <ErrorBoundary label="Appearance">
-              <AppearancePanel />
+              <AppearanceSection />
             </ErrorBoundary>
           )}
           {section === "updates" && (

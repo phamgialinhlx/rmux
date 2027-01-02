@@ -669,11 +669,9 @@ export function AppearancePanel() {
     // because sticky clamps to the containing block's content box. Measured.
     <section className="flex max-w-[560px] flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 className="kicker">APPEARANCE</h2>
         <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-          Everything about how rmux looks: the colours it is drawn from, the typefaces, the
-          backdrop behind the window, and the interface scale. Nothing here is written until you
-          press Apply — except the live control at the bottom. Sizes and your own CSS are in Customize.
+          Colours, fonts, the backdrop behind the window, and the interface scale. Nothing here is
+          saved until you press Apply — except the live control at the bottom.
         </p>
       </header>
 
