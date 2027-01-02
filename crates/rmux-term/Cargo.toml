@@ -20,4 +20,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# A real terminal to hold a replay against; already in the tree.
+alacritty_terminal.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros"] }

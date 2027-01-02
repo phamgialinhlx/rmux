@@ -25,6 +25,7 @@
 
 mod ctx;
 mod host;
+mod output_batch;
 mod registry;
 
 pub mod agent;

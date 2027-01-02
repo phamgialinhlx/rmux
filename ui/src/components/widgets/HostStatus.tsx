@@ -1,14 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 
 import { accent, paint, tokenAlpha } from "../../lib/palette";
+import { useSettlingCanvas } from "../../lib/settling-canvas";
 
 /**
  * The host: what it is called, how long it has been up, and what it is doing.
  *
  * A port of the cowork status card. The chart is a canvas rather than SVG
- * because it redraws every frame to ease between polls — telemetry lands every
- * couple of seconds, and plotting it raw makes the trace jump a step at a time.
- * Each frame the drawn series moves a fraction of the way toward the polled one.
+ * because it eases between polls — telemetry lands every couple of seconds, and
+ * plotting it raw makes the trace jump a step at a time. The easing is a short
+ * transition per sample; between samples nothing is drawn (`settling-canvas`).
  *
  * **The easing never invents a reading.** It only smooths the path between two
  * real ones, and every printed number comes straight from the sample. That is
@@ -58,9 +59,11 @@ function Bar({ percent, color }: { percent: number; color: string }) {
       <div
         style={{
           height: "100%",
-          width: `${Math.max(0, Math.min(100, percent))}%`,
+          // Scaled, not resized: a width transition lays the rail out every frame.
+          transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})`,
+          transformOrigin: "left",
           background: color,
-          transition: "width 0.7s cubic-bezier(.4,0,.2,1)",
+          transition: "transform 0.3s cubic-bezier(.4,0,.2,1)",
         }}
       />
     </div>
@@ -107,140 +110,98 @@ function Row({ label, bar, value }: { label: string; bar: React.ReactNode; value
 
 /** CPU as a filled area, RAM as a line over it. */
 function History({ cpu, ram }: { cpu: number[]; ram: number[] }) {
-  const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const target = useRef<{ cpu: number[]; ram: number[] }>({ cpu: [], ram: [] });
   const shown = useRef<{ cpu: number[]; ram: number[] }>({ cpu: [], ram: [] });
 
-  target.current = { cpu, ram };
-  if (shown.current.cpu.length === 0 && cpu.length > 0) {
-    shown.current = { cpu: [...cpu], ram: [...ram] };
-  }
+  useSettlingCanvas(canvas, `${cpu.join()}|${ram.join()}`, (g, W, H, step) => {
+    const sh = shown.current;
+    const ease = (from: number[], to: number[]) =>
+      // A series that grew has no previous point to ease from.
+      from.length === to.length ? to.map((v, i) => from[i]! + (v - from[i]!) * step) : [...to];
+    sh.cpu = ease(sh.cpu, cpu);
+    sh.ram = ease(sh.ram, ram);
 
-  useEffect(() => {
-    const el = canvas.current;
-    if (!el) return;
+    const PL = 44;
+    const PR = 8;
+    const PT = 8;
+    const PB = 30;
+    const PW = W - PL - PR;
+    const PH = H - PT - PB;
 
-    let raf = 0;
-    let last = 0;
+    g.clearRect(0, 0, W, H);
+    g.font = '11px "IBM Plex Mono", monospace';
 
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw);
-      // ~30fps, and nothing at all behind another window. The design leans on
-      // continuous motion; without this the compositor keeps paying for it.
-      if (document.hidden || now - last < 33) return;
-      last = now;
-
-      const box = wrap.current;
-      if (!box) return;
-
-      // Backing store at 2× so the hairlines and 11px labels stay crisp.
-      const W = Math.max(160, box.clientWidth) * 2;
-      const H = 128;
-      if (el.width !== W || el.height !== H) {
-        el.width = W;
-        el.height = H;
-      }
-      const g = el.getContext("2d");
-      if (!g) return;
-
-      const tg = target.current;
-      const sh = shown.current;
-      (["cpu", "ram"] as const).forEach((key) => {
-        if (sh[key].length !== tg[key].length) sh[key] = [...tg[key]];
-        for (let i = 0; i < tg[key].length; i += 1) {
-          const to = tg[key][i];
-          const from = sh[key][i];
-          if (to == null || from == null) continue;
-          sh[key][i] = from + (to - from) * 0.05;
-        }
-      });
-
-      const PL = 44;
-      const PR = 8;
-      const PT = 8;
-      const PB = 30;
-      const PW = W - PL - PR;
-      const PH = H - PT - PB;
-
-      g.clearRect(0, 0, W, H);
-      g.font = '11px "IBM Plex Mono", monospace';
-
-      [0, 50, 100].forEach((v) => {
-        const y = PT + (1 - v / 100) * PH;
-        g.strokeStyle = tokenAlpha("--text", 0.09);
-        g.lineWidth = 1;
-        g.beginPath();
-        g.moveTo(PL, y);
-        g.lineTo(W - PR, y);
-        g.stroke();
-        // Axis labels at rmux's faint token — 11px, so never dimmer than 4.5:1.
-        g.fillStyle = paint("--text-faint");
-        g.textAlign = "right";
-        g.fillText(String(v), PL - 7, y + 4);
-      });
-
-      g.strokeStyle = tokenAlpha("--text", 0.06);
-      [0.25, 0.5, 0.75].forEach((f) => {
-        const x = PL + f * PW;
-        g.beginPath();
-        g.moveTo(x, PT);
-        g.lineTo(x, PT + PH);
-        g.stroke();
-      });
-
-      g.fillStyle = paint("--text-faint");
-      g.textAlign = "center";
-      ([["-30S", 0.25], ["-20S", 0.5], ["-10S", 0.75]] as [string, number][]).forEach(
-        ([label, f]) => g.fillText(label, PL + f * PW, H - 10),
-      );
-      g.textAlign = "right";
-      g.fillText("NOW", W - PR, H - 10);
-
-      const path = (values: number[]) => {
-        g.beginPath();
-        const n = values.length;
-        for (let i = 0; i < n; i += 1) {
-          const x = PL + (i / Math.max(1, n - 1)) * PW;
-          const y = PT + (1 - Math.max(0, Math.min(100, values[i]!)) / 100) * PH;
-          if (i) g.lineTo(x, y);
-          else g.moveTo(x, y);
-        }
-      };
-
-      g.save();
+    [0, 50, 100].forEach((v) => {
+      const y = PT + (1 - v / 100) * PH;
+      g.strokeStyle = tokenAlpha("--text", 0.09);
+      g.lineWidth = 1;
       g.beginPath();
-      g.rect(PL, PT, PW, PH);
-      g.clip();
+      g.moveTo(PL, y);
+      g.lineTo(W - PR, y);
+      g.stroke();
+      // Axis labels at rmux's faint token — 11px, so never dimmer than 4.5:1.
+      g.fillStyle = paint("--text-faint");
+      g.textAlign = "right";
+      g.fillText(String(v), PL - 7, y + 4);
+    });
 
-      // RAM first, so a busy CPU reads over it rather than under.
-      if (sh.ram.length > 1) {
-        path(sh.ram);
-        g.strokeStyle = paint("--text");
-        g.lineWidth = 1.6;
-        g.stroke();
+    g.strokeStyle = tokenAlpha("--text", 0.06);
+    [0.25, 0.5, 0.75].forEach((f) => {
+      const x = PL + f * PW;
+      g.beginPath();
+      g.moveTo(x, PT);
+      g.lineTo(x, PT + PH);
+      g.stroke();
+    });
+
+    g.fillStyle = paint("--text-faint");
+    g.textAlign = "center";
+    ([["-30S", 0.25], ["-20S", 0.5], ["-10S", 0.75]] as [string, number][]).forEach(
+      ([label, f]) => g.fillText(label, PL + f * PW, H - 10),
+    );
+    g.textAlign = "right";
+    g.fillText("NOW", W - PR, H - 10);
+
+    const path = (values: number[]) => {
+      g.beginPath();
+      const n = values.length;
+      for (let i = 0; i < n; i += 1) {
+        const x = PL + (i / Math.max(1, n - 1)) * PW;
+        const y = PT + (1 - Math.max(0, Math.min(100, values[i]!)) / 100) * PH;
+        if (i) g.lineTo(x, y);
+        else g.moveTo(x, y);
       }
-      if (sh.cpu.length > 1) {
-        path(sh.cpu);
-        g.lineTo(PL + PW, PT + PH);
-        g.lineTo(PL, PT + PH);
-        g.closePath();
-        g.fillStyle = accent(0.12);
-        g.fill();
-        path(sh.cpu);
-        g.strokeStyle = accent();
-        g.lineWidth = 1.8;
-        g.stroke();
-      }
-      g.restore();
     };
 
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    g.save();
+    g.beginPath();
+    g.rect(PL, PT, PW, PH);
+    g.clip();
+
+    // RAM first, so a busy CPU reads over it rather than under.
+    if (sh.ram.length > 1) {
+      path(sh.ram);
+      g.strokeStyle = paint("--text");
+      g.lineWidth = 1.6;
+      g.stroke();
+    }
+    if (sh.cpu.length > 1) {
+      path(sh.cpu);
+      g.lineTo(PL + PW, PT + PH);
+      g.lineTo(PL, PT + PH);
+      g.closePath();
+      g.fillStyle = accent(0.12);
+      g.fill();
+      path(sh.cpu);
+      g.strokeStyle = accent();
+      g.lineWidth = 1.8;
+      g.stroke();
+    }
+    g.restore();
+  });
 
   return (
-    <div ref={wrap} style={{ marginTop: 12 }}>
+    <div style={{ marginTop: 12 }}>
       <canvas ref={canvas} style={{ width: "100%", height: 64, display: "block" }} />
       <div style={{ display: "flex", gap: 16, marginTop: 5 }}>
         <Legend color="rgb(var(--primary))" label="CPU" />

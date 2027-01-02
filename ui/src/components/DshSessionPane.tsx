@@ -16,6 +16,7 @@ import { PanelLoader } from "./PanelLoader";
 import { SessionSettings } from "./SessionSettings";
 import { BackView, GEAR_PATH, Icon, IconButton, RELOAD_PATH } from "./SessionPaneChrome";
 import { loadGpuRenderer } from "../lib/gpu-renderer";
+import { outputWriter } from "../lib/terminal-output";
 
 /**
  * A DeepSeek Harness session — dsh's own Web UI, shown in the pane.
@@ -460,7 +461,8 @@ function DshConsole({
     }
 
     const output = new Channel<ArrayBuffer>();
-    output.onmessage = (chunk) => xterm.write(new Uint8Array(chunk));
+    const writeOutput = outputWriter(xterm);
+    output.onmessage = (chunk) => writeOutput(new Uint8Array(chunk));
     const input = xterm.onData((data) => {
       if (id) void invoke("claude_write", { id, data });
     });

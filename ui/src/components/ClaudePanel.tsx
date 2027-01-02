@@ -39,6 +39,7 @@ import { PanelLoader } from "./PanelLoader";
 import { usePaneHeaderDrag } from "./PaneDrag";
 import { Icon, IconButton, RELOAD_PATH } from "./SessionPaneChrome";
 import { loadGpuRenderer } from "../lib/gpu-renderer";
+import { outputWriter } from "../lib/terminal-output";
 
 /**
  * A Claude Code session.
@@ -534,6 +535,7 @@ export function ClaudePanel({
 
 
 
+    const writeOutput = outputWriter(xterm);
     const output = new Channel<ArrayBuffer>();
     output.onmessage = (chunk) => {
       const bytes = new Uint8Array(chunk);
@@ -559,8 +561,8 @@ export function ClaudePanel({
         }
       }
       if (repairUntil === Number.POSITIVE_INFINITY) repairUntil = Date.now() + REPLAY_REPAIR_MS;
-      if (Date.now() < repairUntil) xterm.write(bytes, repairReplay);
-      else xterm.write(bytes);
+      if (Date.now() < repairUntil) writeOutput(bytes, repairReplay);
+      else writeOutput(bytes);
       setReady(true);
       // Bytes are arriving, so whatever broke is fixed. Cleared here rather than
       // when the attach call returns: the call can succeed against a connection

@@ -14,8 +14,34 @@ use std::process::ExitCode;
 use rmux_agent::{Hello, alias, attach, daemon, status};
 use rmux_agent::status::StatusWrite;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let command = std::env::args().nth(1).unwrap_or_default();
+    let runtime = match runtime_for(&command) {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("rmux-agent: could not start: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(run())
+}
+
+/// One thread for everything that is a client; a pool only for the two
+/// subcommands that serve many sessions at once.
+///
+/// A multi-threaded runtime starts one worker **per core**, and a host runs one
+/// `attach` per open terminal. Measured on a 20-core server: 23 threads per
+/// attached terminal, all to relay one keyboard and one screen — and every
+/// keystroke paid for waking some of them.
+fn runtime_for(command: &str) -> std::io::Result<tokio::runtime::Runtime> {
+    let mut builder = match command {
+        "daemon" | "bridge" => tokio::runtime::Builder::new_multi_thread(),
+        _ => tokio::runtime::Builder::new_current_thread(),
+    };
+    builder.enable_all().build()
+}
+
+async fn run() -> ExitCode {
     // **Say which subcommand died.** The agent has crashed on its main thread
     // more than once with nothing but a stripped macOS crash report to show for
     // it, and `daemon`, `attach`, `watch-status` and `list` are completely

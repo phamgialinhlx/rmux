@@ -44,6 +44,8 @@ tracing-subscriber.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+# A real terminal to hold a viewer's screen against; already in the tree.
+alacritty_terminal.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 rmux-ssh.workspace = true

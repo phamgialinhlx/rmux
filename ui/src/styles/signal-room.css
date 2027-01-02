@@ -333,9 +333,16 @@ textarea,
 /*
  * The backdrop. A defocused photo under a scrim, a faint red bloom, and a
  * registration dot grid. It sits behind everything at the root level.
+ *
+ * **`absolute`, never `fixed`.** The page does not scroll and nothing around
+ * this is positioned, so both paint the same pixels. But WebKit gives a fixed
+ * element its own compositing layer, and everything painted over one needs a
+ * layer too: the page became four window-sized surfaces instead of one, plus one
+ * per pane. At 1440x900 that was 80 MB for an empty window and 135 MB with four
+ * terminals, more on a bigger display. `ui/atmosphere-check.html` pins it.
  */
 .atmosphere {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;

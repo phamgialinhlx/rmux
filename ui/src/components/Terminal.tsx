@@ -23,6 +23,7 @@ import { scaledFontSize, remeasureOnFontLoad } from "../lib/terminal-font";
 const TERM_FONT_BASE = 13;
 import { PanelLoader } from "./PanelLoader";
 import { loadGpuRenderer } from "../lib/gpu-renderer";
+import { outputWriter } from "../lib/terminal-output";
 
 /**
  * A terminal.
@@ -223,10 +224,11 @@ export function TerminalView({
       if (terminalId) void invoke("terminal_write", { id: terminalId, data: data.normalize("NFC") });
     });
 
+    const writeOutput = outputWriter(xterm);
     const output = new Channel<ArrayBuffer>();
     output.onmessage = (chunk) => {
       // Raw bytes, not JSON — see the note in crates/rmux-app/src/terminal.rs.
-      xterm.write(new Uint8Array(chunk));
+      writeOutput(new Uint8Array(chunk));
       setReady(true);
     };
 

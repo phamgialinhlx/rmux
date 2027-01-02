@@ -19,6 +19,7 @@
 //! a reattaching view replay what it missed — so switching tabs or reloading the
 //! window does not lose the session.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -44,7 +45,9 @@ const SCROLLBACK_BYTES: usize = 256 * 1024;
 /// buffer.
 const READ_CHUNK: usize = 8 * 1024;
 
-/// How many output chunks may queue for a slow subscriber before it is dropped.
+/// How many output chunks may queue for a slow view before it has to catch up
+/// from the scrollback instead (see [`View::recv`]). Bounds what one stalled view
+/// can make this process hold.
 const BROADCAST_CAPACITY: usize = 512;
 
 pub type TerminalId = String;
@@ -98,14 +101,30 @@ const RESYNC_LIMIT: usize = 4 * 1024;
 /// front of the ring.
 #[derive(Debug, Default)]
 struct Scrollback {
-    buf: Vec<u8>,
+    /// A real ring, so dropping the oldest bytes moves nothing. Once full this
+    /// happens on every chunk, and shifting 256 KiB each time was most of what
+    /// the daemon spent on a flood.
+    buf: VecDeque<u8>,
     /// Mode state as of `buf[0]` — fed exactly the bytes that left the ring.
     base: modes::ModeTracker,
+    /// Every byte ever pushed: the stream offset just past the ring's last one.
+    end: u64,
+    /// The child's exit code, once [`TerminalEvent::Exited`] has been broadcast.
+    exited: Option<i32>,
 }
 
 impl Scrollback {
     fn push(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        // Grown by hand to just past the cap: a ring writes over all of its
+        // capacity in turn, so doubling to 512 KiB would cost every busy session
+        // twice the memory it can use.
+        let need = self.buf.len() + chunk.len();
+        if need > self.buf.capacity() {
+            let room = (need * 2).min(SCROLLBACK_BYTES + READ_CHUNK).max(need);
+            self.buf.reserve_exact(room - self.buf.len());
+        }
+        self.buf.extend(chunk);
+        self.end += chunk.len() as u64;
 
         if self.buf.len() > SCROLLBACK_BYTES {
             // Drop from the front. The cut can land inside an escape sequence,
@@ -115,22 +134,148 @@ impl Scrollback {
             // every byte dropped still passes through the tracker.
             let mut cut = self.buf.len() - SCROLLBACK_BYTES;
             let limit = (cut + RESYNC_LIMIT).min(self.buf.len());
-            if let Some(i) = self.buf[cut..limit]
-                .iter()
-                .position(|&b| b == 0x1b || b == b'\n')
-            {
+            if let Some(i) = self.buf.range(cut..limit).position(|&b| b == 0x1b || b == b'\n') {
                 cut += i + usize::from(self.buf[cut + i] == b'\n');
+            } else {
+                // No boundary in reach; at least never begin inside a character.
+                while cut < limit && self.buf[cut] & 0xc0 == 0x80 {
+                    cut += 1;
+                }
             }
-            self.base.feed(&self.buf[..cut]);
+            let (head, tail) = self.buf.as_slices();
+            let split = cut.min(head.len());
+            self.base.feed(&head[..split]);
+            self.base.feed(&tail[..cut - split]);
             self.buf.drain(..cut);
         }
+    }
+
+    /// Append the ring's contents from `from` on.
+    fn copy_from(&self, from: usize, out: &mut Vec<u8>) {
+        let (head, tail) = self.buf.as_slices();
+        out.extend_from_slice(&head[from.min(head.len())..]);
+        out.extend_from_slice(&tail[from.saturating_sub(head.len())..]);
     }
 
     fn snapshot(&self) -> Bytes {
         let mut out = Vec::with_capacity(modes::MAX_PREFIX + self.buf.len());
         self.base.prefix(&mut out);
-        out.extend_from_slice(&self.buf);
+        self.copy_from(0, &mut out);
         Bytes::from(out)
+    }
+
+    /// What a view that has everything up to stream offset `next` must be sent
+    /// to be current.
+    ///
+    /// When the ring still reaches back that far, just the bytes it is missing.
+    /// Otherwise the gap cannot be filled, and the view is brought to where a
+    /// freshly attached one would be: its terminal is put into a known state,
+    /// then given the same replay. It is **not** wiped with a full reset (`ESC
+    /// c`) — everything already delivered is right and stays in its history, and
+    /// state we do not mirror (a keyboard protocol, a cursor shape) is better
+    /// left as the program last set it than lost.
+    fn catch_up(&self, next: u64, rows: u16) -> Bytes {
+        let start = self.end - self.buf.len() as u64;
+        if next >= start {
+            let mut out = Vec::with_capacity((self.end - next) as usize);
+            self.copy_from((next - start) as usize, &mut out);
+            return Bytes::from(out);
+        }
+
+        let mut out = Vec::with_capacity(modes::MAX_PREFIX + 512 + self.buf.len());
+        // The view may have stopped anywhere, inside a character or a sequence
+        // included. CAN and not just the next ESC: xterm.js takes an ESC as the
+        // end of a string and *acts* on it, so half an OSC 52 would be put on the
+        // clipboard. CAN throws it away.
+        out.push(0x18);
+        // The right buffer first: margins and the saved cursor belong to one.
+        self.base.prefix(&mut out);
+        // Whatever decides where and how text lands goes back to its default,
+        // which is what a fresh view starts from: synchronized output, an open
+        // hyperlink, colours, line-drawing characters, margins, origin and
+        // insert mode, autowrap.
+        out.extend_from_slice(b"\x1b[?2026l\x1b]8;;\x1b\\\x1b[m\x0f\x1b(B\x1b[r\x1b[?6l\x1b[4l\x1b[?7h");
+        if !self.base.alt_screen() {
+            // Say that something is missing, then scroll it and the old screen
+            // into the view's history, so the replay follows on from both. A
+            // fullscreen program has no history to keep or mark.
+            let skipped = (start - next).div_ceil(1024);
+            let rows = rows.max(1);
+            out.extend_from_slice(
+                format!("\x1b[{rows};1H\n\x1b[2m[rmux: fell behind, {skipped} KB of output skipped here]\x1b[m")
+                    .as_bytes(),
+            );
+            out.resize(out.len() + usize::from(rows), b'\n');
+        }
+        out.extend_from_slice(b"\x1b[H\x1b[2J");
+        self.copy_from(0, &mut out);
+        Bytes::from(out)
+    }
+}
+
+/// A live view of a terminal, handed out by [`Terminal::attach`].
+///
+/// It never skips output silently. Every view shares one bounded queue, and a
+/// view that falls a whole queue behind is overtaken — it must be, or one
+/// stalled reader would block the shell or grow memory without limit. Instead of
+/// reporting the hole and carrying on past it, which splices two unrelated
+/// halves of a byte stream together mid-sequence, [`View::recv`] catches up from
+/// the scrollback.
+pub struct View {
+    events: broadcast::Receiver<TerminalEvent>,
+    scrollback: Arc<Mutex<Scrollback>>,
+    size: Arc<Mutex<TermSize>>,
+    /// Stream offset of the next byte this view needs.
+    next: u64,
+    /// An exit that catching up moved past, still to be reported.
+    exited: Option<i32>,
+}
+
+impl View {
+    /// The next thing to show. Cancel safe.
+    ///
+    /// Never returns [`RecvError::Lagged`](broadcast::error::RecvError::Lagged):
+    /// a view that fell behind gets one `Output` that brings it up to date — the
+    /// exact missing bytes when the scrollback still has them, otherwise a
+    /// resynchronised replay (see `Scrollback::catch_up`) — and then live output
+    /// again. Catching up always jumps to the present and costs at most one
+    /// scrollback, so however long a flood lasts, a slow view is behind by a
+    /// bounded amount and settles once the flood does.
+    pub async fn recv(&mut self) -> Result<TerminalEvent, broadcast::error::RecvError> {
+        loop {
+            if let Some(code) = self.exited.take() {
+                return Ok(TerminalEvent::Exited { code });
+            }
+            match self.events.recv().await {
+                Err(broadcast::error::RecvError::Lagged(chunks)) => {
+                    let missed = self.catch_up();
+                    tracing::debug!(chunks, bytes = missed.len(), "view fell behind; caught up from scrollback");
+                    if !missed.is_empty() {
+                        return Ok(TerminalEvent::Output(missed));
+                    }
+                }
+                event => {
+                    if let Ok(TerminalEvent::Output(chunk)) = &event {
+                        self.next += chunk.len() as u64;
+                    }
+                    return event;
+                }
+            }
+        }
+    }
+
+    /// Jump to the present: what to show for it, with the live stream following
+    /// on exactly. Atomic for the reason [`Terminal::attach`] is.
+    fn catch_up(&mut self) -> Bytes {
+        let rows = self.size.lock().rows;
+        let scrollback = self.scrollback.lock();
+        self.events = self.events.resubscribe();
+        // The announcement is behind the new subscription, so nothing else would
+        // ever deliver it.
+        self.exited = scrollback.exited;
+        let missed = scrollback.catch_up(self.next, rows);
+        self.next = scrollback.end;
+        missed
     }
 }
 
@@ -145,7 +290,7 @@ pub struct Terminal {
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     scrollback: Arc<Mutex<Scrollback>>,
     events: broadcast::Sender<TerminalEvent>,
-    size: Mutex<TermSize>,
+    size: Arc<Mutex<TermSize>>,
 }
 
 impl std::fmt::Debug for Terminal {
@@ -193,7 +338,7 @@ impl Terminal {
             child: Arc::clone(&child),
             scrollback: Arc::clone(&scrollback),
             events: events.clone(),
-            size: Mutex::new(size),
+            size: Arc::new(Mutex::new(size)),
         };
 
         spawn_reader(reader, events, scrollback, child, terminal.id.clone());
@@ -230,10 +375,16 @@ impl Terminal {
     /// Taking the scrollback lock is what makes this atomic: the reader thread
     /// holds that same lock across *both* appending to the scrollback and
     /// broadcasting, so it can never be halfway between the two here.
-    pub fn attach(&self) -> (Bytes, broadcast::Receiver<TerminalEvent>) {
+    pub fn attach(&self) -> (Bytes, View) {
         let scrollback = self.scrollback.lock();
-        let receiver = self.events.subscribe();
-        (scrollback.snapshot(), receiver)
+        let view = View {
+            events: self.events.subscribe(),
+            scrollback: Arc::clone(&self.scrollback),
+            size: Arc::clone(&self.size),
+            next: scrollback.end,
+            exited: None,
+        };
+        (scrollback.snapshot(), view)
     }
 
     /// Send input to the child.
@@ -285,6 +436,19 @@ impl Terminal {
     }
 }
 
+/// Record a chunk of output and hand it to every view.
+fn publish(scrollback: &Mutex<Scrollback>, events: &broadcast::Sender<TerminalEvent>, chunk: &[u8]) {
+    // The scrollback lock is held across BOTH the append and the broadcast. That
+    // is what lets `Terminal::attach` catch up and subscribe atomically —
+    // released early, a reattaching view could see this chunk twice or not at
+    // all. See the note on `attach`.
+    let mut scrollback = scrollback.lock();
+    scrollback.push(chunk);
+    // A send error only means nobody is currently watching. The terminal keeps
+    // running — that is the entire point of a session surviving a closed view.
+    let _ = events.send(TerminalEvent::Output(Bytes::copy_from_slice(chunk)));
+}
+
 /// Pump the PTY into the broadcast channel.
 ///
 /// The read is blocking, so this is a dedicated OS thread rather than a tokio
@@ -307,20 +471,7 @@ fn spawn_reader(
                     // EOF: the child closed the PTY.
                     Ok(0) => break,
                     Ok(n) => {
-                        let chunk = &buf[..n];
-
-                        // The scrollback lock is held across BOTH the append and
-                        // the broadcast. That is what lets `Terminal::attach`
-                        // catch up and subscribe atomically — released early, a
-                        // reattaching view could see this chunk twice or not at
-                        // all. See the note on `attach`.
-                        let mut scrollback = scrollback.lock();
-                        scrollback.push(chunk);
-                        // A send error only means nobody is currently watching.
-                        // The terminal keeps running — that is the entire point
-                        // of a session surviving a closed view.
-                        let _ = events.send(TerminalEvent::Output(Bytes::copy_from_slice(chunk)));
-                        drop(scrollback);
+                        publish(&scrollback, &events, &buf[..n]);
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Err(e) => {
@@ -338,6 +489,10 @@ fn spawn_reader(
                 .map(|status| if status.success() { 0 } else { 1 })
                 .unwrap_or(-1);
 
+            // Recorded and announced under one lock, like output: a view catching
+            // up sees either the record or the announcement, never neither.
+            let mut scrollback = scrollback.lock();
+            scrollback.exited = Some(code);
             let _ = events.send(TerminalEvent::Exited { code });
         })
         .expect("failed to spawn pty reader thread");
@@ -538,6 +693,27 @@ mod tests {
     }
 
     #[test]
+    fn the_ring_holds_exactly_the_end_of_the_stream() {
+        // Chunks of every awkward size, so the ring wraps at every kind of place.
+        let mut sb = Scrollback::default();
+        let mut all = Vec::new();
+        for i in 0..4_000usize {
+            let chunk: Vec<u8> = (0..(i * 37) % 1_021).map(|j| ((i * 31 + j * 7) % 251) as u8).collect();
+            sb.push(&chunk);
+            all.extend_from_slice(&chunk);
+            if i % 50 == 0 {
+                let back = all.len().min(1 + i * 3);
+                assert!(sb.catch_up((all.len() - back) as u64, 24) == all[all.len() - back..], "after chunk {i}");
+            }
+        }
+        assert!(sb.buf.capacity() <= SCROLLBACK_BYTES + READ_CHUNK, "{} allocated", sb.buf.capacity());
+        // One chunk larger than the whole ring.
+        let big = vec![b'z'; SCROLLBACK_BYTES * 2];
+        sb.push(&big);
+        assert!(sb.snapshot().ends_with(&big[..SCROLLBACK_BYTES]));
+    }
+
+    #[test]
     fn modes_set_at_startup_survive_the_ring_draining() {
         let mut sb = Scrollback::default();
         sb.push(b"\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25l");
@@ -620,6 +796,145 @@ mod tests {
             sb.push(&redraw(i));
         }
         assert!(sb.snapshot().len() <= SCROLLBACK_BYTES + modes::MAX_PREFIX);
+    }
+
+    struct Dims;
+
+    impl alacritty_terminal::grid::Dimensions for Dims {
+        fn total_lines(&self) -> usize {
+            24
+        }
+        fn screen_lines(&self) -> usize {
+            24
+        }
+        fn columns(&self) -> usize {
+            80
+        }
+    }
+
+    /// What a real terminal shows after `parts`: styled cells, cursor, modes.
+    fn shown(parts: &[&[u8]]) -> String {
+        use alacritty_terminal::index::{Column, Line};
+        let mut term =
+            alacritty_terminal::Term::new(Default::default(), &Dims, alacritty_terminal::event::VoidListener);
+        let mut parser = alacritty_terminal::vte::ansi::Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new();
+        for part in parts {
+            parser.advance(&mut term, part);
+        }
+        let mut out = format!("{:?} {:?}\n", term.mode(), term.grid().cursor.point);
+        for row in 0..24 {
+            for col in 0..80 {
+                let cell = &term.grid()[Line(row)][Column(col)];
+                out.push_str(&format!("{}{:?}{:?}{:?}", cell.c, cell.fg, cell.flags, cell.hyperlink().is_some()));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    /// State that would spoil a replay written on top of it, every kind of
+    /// sequence that can be cut in half, and multi-byte characters.
+    const HOSTILE: &[u8] = "\x1b[1;31mred \x1b[4;12r\x1b[?6h\x1b[4h\x1b[?7l\x1b(0lqqk\x0e\
+        \x1b]0;a title\x07\x1b]8;;https://example.test\x1b\\link é─😀\
+        \x1bPq#0;2;0;0;0~~\x1b\\\x1b[?2026h\x1b[38;2;1;2;3mend"
+        .as_bytes();
+
+    #[test]
+    fn a_view_cut_off_at_any_byte_recovers_the_screen_of_a_fresh_one() {
+        for (enter, leave) in [("", ""), ("\x1b[?1049h\x1b[?1002h", ""), ("\x1b[?1049h", "\x1b[?1049l")] {
+            let mut sb = Scrollback::default();
+            let mut delivered = enter.as_bytes().to_vec();
+            delivered.extend_from_slice(HOSTILE);
+            sb.push(&delivered);
+            // The program itself puts all of it back, unseen by this view.
+            sb.push(b"\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[?7h\x1b(B\x0f\x1b]8;;\x1b\\\x1b[m");
+            sb.push(leave.as_bytes());
+            for i in 0..400 {
+                sb.push(&redraw(i));
+            }
+            sb.push(b"no newline at the end");
+            let fresh = shown(&[&sb.snapshot()]);
+            for cut in 0..=delivered.len() {
+                let seen = shown(&[&delivered[..cut], &sb.catch_up(cut as u64, 24)]);
+                assert!(seen == fresh, "wrong screen after a cut at byte {cut} ({enter:?}, {leave:?})");
+            }
+        }
+    }
+
+    /// A view on a stream the test writes itself, so falling behind is exact
+    /// rather than a matter of timing.
+    fn scripted() -> (Arc<Mutex<Scrollback>>, broadcast::Sender<TerminalEvent>, View) {
+        let (events, rx) = broadcast::channel(BROADCAST_CAPACITY);
+        let scrollback = Arc::new(Mutex::new(Scrollback::default()));
+        let view = View {
+            events: rx,
+            scrollback: Arc::clone(&scrollback),
+            size: Arc::default(),
+            next: 0,
+            exited: None,
+        };
+        (scrollback, events, view)
+    }
+
+    async fn output(view: &mut View) -> Bytes {
+        match view.recv().await {
+            Ok(TerminalEvent::Output(bytes)) => bytes,
+            other => panic!("expected output, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_gap_the_scrollback_still_covers_is_filled_exactly() {
+        // Small chunks — a spinner behind a laptop lid — overrun the queue long
+        // before they overrun the scrollback. Nothing needs to be lost.
+        let (scrollback, events, mut view) = scripted();
+        let mut want = Vec::new();
+        let mut got = Vec::new();
+        for i in 0..BROADCAST_CAPACITY * 4 {
+            let chunk = format!("\x1b[3{}mtick {i}\r", i % 8);
+            publish(&scrollback, &events, chunk.as_bytes());
+            want.extend_from_slice(chunk.as_bytes());
+            if i < 10 {
+                got.extend_from_slice(&output(&mut view).await);
+            }
+        }
+        got.extend_from_slice(&output(&mut view).await);
+        assert!(got == want, "not byte-identical");
+
+        publish(&scrollback, &events, b"live again");
+        assert_eq!(&output(&mut view).await[..], b"live again");
+    }
+
+    #[tokio::test]
+    async fn a_flood_costs_a_slow_view_one_bounded_catch_up_at_a_time() {
+        let (scrollback, events, mut view) = scripted();
+        for round in 0..5 {
+            for i in 0..BROADCAST_CAPACITY * 2 {
+                publish(&scrollback, &events, &redraw(round * 10_000 + i));
+            }
+            let caught_up = output(&mut view).await;
+            assert!(caught_up.len() <= SCROLLBACK_BYTES + modes::MAX_PREFIX + 512, "{}", caught_up.len());
+            // One step to the present: the next thing is what happens next.
+            publish(&scrollback, &events, b"now");
+            assert_eq!(&output(&mut view).await[..], b"now");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_exit_announced_during_the_gap_is_still_reported() {
+        let (scrollback, events, mut view) = scripted();
+        for i in 0..BROADCAST_CAPACITY * 2 {
+            publish(&scrollback, &events, &redraw(i));
+        }
+        scrollback.lock().exited = Some(7);
+        let _ = events.send(TerminalEvent::Exited { code: 7 });
+
+        let last = output(&mut view).await;
+        assert!(last.ends_with(&redraw(BROADCAST_CAPACITY * 2 - 1)));
+        assert!(matches!(view.recv().await, Ok(TerminalEvent::Exited { code: 7 })));
+        // And a stream that is over says so rather than hanging.
+        drop(events);
+        assert!(view.recv().await.is_err());
     }
 
     #[test]

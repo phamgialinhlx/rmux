@@ -4,6 +4,7 @@ import { PanelLoader } from "../PanelLoader";
 
 import { api, hasBackend, type ProcessInfo, type TargetRef } from "../../lib/api";
 import { accent, paint, textRamp, tokenAlpha } from "../../lib/palette";
+import { useSettlingCanvas } from "../../lib/settling-canvas";
 
 /**
  * What is actually using the machine.
@@ -14,12 +15,16 @@ import { accent, paint, textRamp, tokenAlpha } from "../../lib/palette";
  * segments. The segments are five processes; the centre is the machine.
  *
  * Canvas rather than SVG because the arcs and the printed values ease toward
- * each new poll every frame; the ring re-sorting itself in a single step on
- * each refresh is what makes a chart like this unreadable.
+ * each new poll; the ring re-sorting itself in a single step on each refresh is
+ * what makes a chart like this unreadable. Between polls nothing is drawn
+ * (`settling-canvas`).
  */
 
 /** Gap between segments, in radians. */
 const GAP = 0.07;
+/** Dots in the inner ring. It turns by exactly one of them per transition. */
+const DOTS = 60;
+const DOT_PITCH = (Math.PI * 2) / DOTS;
 const POLL_MS = 3500;
 
 type SortBy = "cpu" | "memory";
@@ -56,166 +61,122 @@ function Donut({
   overall: number;
   coreCount: number;
 }) {
-  const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const state = useRef<{ items: { name: string; v: number; s: number }[] }>({ items: [] });
+  const items = useRef<{ pid: number; name: string; v: number; s: number }[]>([]);
   const rotation = useRef(0);
 
-  // Read by the animation loop, which outlives any single render.
-  const data = useRef(rows);
-  const metric = useRef(by);
-  const total = useRef(overall);
-  const cores = useRef(coreCount);
-  data.current = rows;
-  metric.current = by;
-  total.current = overall;
-  cores.current = coreCount;
+  const live = rows.map((p) => ({
+    pid: p.pid,
+    name: p.name,
+    // `ps` reports %CPU per core, so a single busy process on a 16-core box
+    // reads 1600%. Divided by the core count it becomes a share of the
+    // machine, which is what the ring is drawing.
+    v: by === "cpu" ? Math.min(100, p.cpuPercent / Math.max(1, coreCount)) : p.memoryPercent,
+  }));
 
-  useEffect(() => {
-    const el = canvas.current;
-    if (!el) return;
+  useSettlingCanvas(canvas, JSON.stringify([by, overall, live]), (g, w, h, step) => {
+    const sum = Math.max(1, live.reduce((a, i) => a + i.v, 0));
+    // Match by pid so a process keeps its animated sweep across polls;
+    // rebuilding from scratch would make every refresh snap. Not by name: two
+    // `node`s would both ease from the first one and the second would jump.
+    items.current = live.map(({ pid, name, v }) => {
+      const from = items.current.find((i) => i.pid === pid) ?? { v, s: 0 };
+      const sweep = (v / sum) * (Math.PI * 2 - GAP * live.length);
+      return { pid, name, v: from.v + (v - from.v) * step, s: from.s + (sweep - from.s) * step };
+    });
+    // A whole pitch looks the same as none, so resetting it is invisible.
+    rotation.current = step === 1 ? 0 : rotation.current + (DOT_PITCH - rotation.current) * step;
 
-    let raf = 0;
-    let last = 0;
+    const cx = w / 2;
+    const cy = h / 2 + 4;
+    const R = Math.min(h * 0.34, w * 0.2);
 
-    const draw = (t: number) => {
-      raf = requestAnimationFrame(draw);
-      if (document.hidden || t - last < 33) return;
-      last = t;
+    g.clearRect(0, 0, w, h);
 
-      const box = wrap.current;
-      if (!box) return;
-      const w = box.clientWidth * 2;
-      const h = box.clientHeight * 2;
-      if (w === 0 || h === 0) return;
-      if (el.width !== w || el.height !== h) {
-        el.width = w;
-        el.height = h;
-      }
-      const g = el.getContext("2d");
-      if (!g) return;
+    // Resolved once per frame, so the ring follows the active theme. Chalk
+    // fading toward the background, brightest first.
+    const ramp = textRamp(5);
 
-      const st = state.current;
-      const live = data.current.map((p) => ({
-        name: p.name,
-        // `ps` reports %CPU per core, so a single busy process on a 16-core box
-        // reads 1600%. Divided by the core count it becomes a share of the
-        // machine, which is what the ring is drawing.
-        v:
-          metric.current === "cpu"
-            ? Math.min(100, p.cpuPercent / Math.max(1, cores.current))
-            : p.memoryPercent,
-      }));
+    // A dotted ring that turns one dot when a reading changes. This is the
+    // widget's liveness cue — motion, not a blinking number — and it only ever
+    // moves because something was measured.
+    g.fillStyle = tokenAlpha("--text", 0.3);
+    for (let d = 0; d < DOTS; d += 1) {
+      const da = d * DOT_PITCH + rotation.current;
+      g.fillRect(cx + Math.cos(da) * R * 0.72 - 1, cy + Math.sin(da) * R * 0.72 - 1, 2, 2);
+    }
 
-      // Match by name so a process keeps its animated sweep across polls;
-      // rebuilding from scratch would make every refresh snap.
-      st.items = live.map((row) => {
-        const previous = st.items.find((i) => i.name === row.name);
-        return previous
-          ? { name: row.name, v: previous.v + (row.v - previous.v) * 0.08, s: previous.s }
-          : { name: row.name, v: row.v, s: 0 };
-      });
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = overall >= 90 ? accent() : paint("--text");
+    g.font = '700 28px "SFU Futura", "IBM Plex Mono", monospace';
+    g.fillText(`${Math.round(overall)}%`, cx, cy - 3);
+    g.fillStyle = paint("--text-faint");
+    g.font = '600 9px "IBM Plex Mono", monospace';
+    g.fillText(by === "cpu" ? "CPU LOAD" : "RAM USED", cx, cy + 16);
+    g.textBaseline = "alphabetic";
 
-      const sum = Math.max(1, st.items.reduce((a, i) => a + i.v, 0));
-      st.items.forEach((i) => {
-        const target = (i.v / sum) * (Math.PI * 2 - GAP * st.items.length);
-        i.s += (target - i.s) * 0.08;
-      });
-      rotation.current += 0.0015;
-
-      const cx = w / 2;
-      const cy = h / 2 + 4;
-      const R = Math.min(h * 0.34, w * 0.2);
-
-      g.clearRect(0, 0, w, h);
-
-      // Resolved once per frame, so the ring follows the active theme. Chalk
-      // fading toward the background, brightest first.
-      const ramp = textRamp(5);
-
-      // A slowly turning dotted ring. This is the widget's liveness cue —
-      // motion, not a blinking number.
-      g.fillStyle = tokenAlpha("--text", 0.3);
-      for (let d = 0; d < 60; d += 1) {
-        const da = (d / 60) * Math.PI * 2 + rotation.current;
-        g.fillRect(cx + Math.cos(da) * R * 0.72 - 1, cy + Math.sin(da) * R * 0.72 - 1, 2, 2);
-      }
-
-      g.textAlign = "center";
-      g.textBaseline = "middle";
-      g.fillStyle = total.current >= 90 ? accent() : paint("--text");
-      g.font = '700 28px "SFU Futura", "IBM Plex Mono", monospace';
-      g.fillText(`${Math.round(total.current)}%`, cx, cy - 3);
-      g.fillStyle = paint("--text-faint");
-      g.font = '600 9px "IBM Plex Mono", monospace';
-      g.fillText(metric.current === "cpu" ? "CPU LOAD" : "RAM USED", cx, cy + 16);
-      g.textBaseline = "alphabetic";
-
-      let a = -Math.PI / 2;
-      const sides: { l: { i: number; mid: number }[]; r: { i: number; mid: number }[] } = {
-        l: [],
-        r: [],
-      };
-
-      st.items.forEach((item, i) => {
-        g.strokeStyle = ramp[i] ?? ramp[ramp.length - 1] ?? paint("--text-faint");
-        g.lineWidth = 6;
-        g.lineCap = "butt";
-        g.beginPath();
-        g.arc(cx, cy, R, a, a + item.s);
-        g.stroke();
-
-        const mid = a + item.s / 2;
-        sides[Math.cos(mid) >= 0 ? "r" : "l"].push({ i, mid });
-        a += item.s + GAP;
-      });
-
-      (["l", "r"] as const).forEach((side) => {
-        const entries = sides[side].sort((x, y) => Math.sin(x.mid) - Math.sin(y.mid));
-        entries.forEach((entry, k) => {
-          const dir = side === "r" ? 1 : -1;
-          const item = st.items[entry.i];
-          if (!item) return;
-
-          const px = cx + Math.cos(entry.mid) * (R + 5);
-          const py = cy + Math.sin(entry.mid) * (R + 5);
-          // Stacked evenly about the centre so callouts never overlap, however
-          // the segments happen to fall.
-          const ly = cy + (k - (entries.length - 1) / 2) * 52;
-          // Clamped inside the canvas. The original geometry assumed a 264px
-          // floating window; in a 240px rail `R + 40` put the text off the left
-          // edge, which is why names read as "ntainerd".
-          const lx = Math.max(PAD, Math.min(w - PAD, cx + dir * (R + 40)));
-          // Whatever room is actually left on this side, after the leader line.
-          const room = dir > 0 ? w - lx - PAD : lx - PAD;
-
-          g.strokeStyle = tokenAlpha("--text", 0.25);
-          g.lineWidth = 1;
-          g.beginPath();
-          g.moveTo(px, py);
-          g.lineTo(lx - dir * 12, ly);
-          g.lineTo(lx, ly);
-          g.stroke();
-
-          g.textAlign = dir > 0 ? "left" : "right";
-          g.fillStyle = paint("--text-soft");
-          g.font = '16px "IBM Plex Mono", monospace';
-          // Measured rather than guessed at a character count: a name only
-          // reads as a name if it is not cut off mid-word by the canvas edge.
-          g.fillText(fit(g, item.name, room - 6), lx + dir * 6, ly - 4);
-          g.fillStyle = ramp[entry.i] ?? ramp[ramp.length - 1] ?? paint("--text-faint");
-          g.font = '700 20px "SFU Futura", "IBM Plex Mono", monospace';
-          g.fillText(`${Math.round(item.v)}%`, lx + dir * 6, ly + 16);
-        });
-      });
+    let a = -Math.PI / 2;
+    const sides: { l: { i: number; mid: number }[]; r: { i: number; mid: number }[] } = {
+      l: [],
+      r: [],
     };
 
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    items.current.forEach((item, i) => {
+      g.strokeStyle = ramp[i] ?? ramp[ramp.length - 1] ?? paint("--text-faint");
+      g.lineWidth = 6;
+      g.lineCap = "butt";
+      g.beginPath();
+      g.arc(cx, cy, R, a, a + item.s);
+      g.stroke();
+
+      const mid = a + item.s / 2;
+      sides[Math.cos(mid) >= 0 ? "r" : "l"].push({ i, mid });
+      a += item.s + GAP;
+    });
+
+    (["l", "r"] as const).forEach((side) => {
+      const entries = sides[side].sort((x, y) => Math.sin(x.mid) - Math.sin(y.mid));
+      entries.forEach((entry, k) => {
+        const dir = side === "r" ? 1 : -1;
+        const item = items.current[entry.i];
+        if (!item) return;
+
+        const px = cx + Math.cos(entry.mid) * (R + 5);
+        const py = cy + Math.sin(entry.mid) * (R + 5);
+        // Stacked evenly about the centre so callouts never overlap, however
+        // the segments happen to fall.
+        const ly = cy + (k - (entries.length - 1) / 2) * 52;
+        // Clamped inside the canvas. The original geometry assumed a 264px
+        // floating window; in a 240px rail `R + 40` put the text off the left
+        // edge, which is why names read as "ntainerd".
+        const lx = Math.max(PAD, Math.min(w - PAD, cx + dir * (R + 40)));
+        // Whatever room is actually left on this side, after the leader line.
+        const room = dir > 0 ? w - lx - PAD : lx - PAD;
+
+        g.strokeStyle = tokenAlpha("--text", 0.25);
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(px, py);
+        g.lineTo(lx - dir * 12, ly);
+        g.lineTo(lx, ly);
+        g.stroke();
+
+        g.textAlign = dir > 0 ? "left" : "right";
+        g.fillStyle = paint("--text-soft");
+        g.font = '16px "IBM Plex Mono", monospace';
+        // Measured rather than guessed at a character count: a name only
+        // reads as a name if it is not cut off mid-word by the canvas edge.
+        g.fillText(fit(g, item.name, room - 6), lx + dir * 6, ly - 4);
+        g.fillStyle = ramp[entry.i] ?? ramp[ramp.length - 1] ?? paint("--text-faint");
+        g.font = '700 20px "SFU Futura", "IBM Plex Mono", monospace';
+        g.fillText(`${Math.round(item.v)}%`, lx + dir * 6, ly + 16);
+      });
+    });
+  });
 
   return (
-    <div ref={wrap} style={{ flex: 1, minHeight: 150, position: "relative" }}>
+    <div style={{ flex: 1, minHeight: 150, position: "relative" }}>
       <canvas ref={canvas} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
     </div>
   );
