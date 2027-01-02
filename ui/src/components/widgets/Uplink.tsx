@@ -1,5 +1,12 @@
-import { useEffect, useState } from "react";
-import { motion, useReducedMotion, useTime, useTransform, type MotionValue } from "motion/react";
+import { memo, useEffect, useState } from "react";
+import {
+  animate,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useTransform,
+  type MotionValue,
+} from "motion/react";
 
 import { api, hasBackend, type TargetRef, type UplinkInfo } from "../../lib/api";
 
@@ -16,10 +23,10 @@ import { api, hasBackend, type TargetRef, type UplinkInfo } from "../../lib/api"
  * sphere with a graticule is the same information in the design's own language,
  * and it costs one SVG.
  *
- * **It rotates, and the site rides it.** The marker keeps its real latitude and
- * longitude and turns with the sphere, sinking round the limb and coming back —
- * so its position is always the reading, never decoration. Nothing here animates
- * a *value*; rule 2 forbids inventing data, not showing a place.
+ * **It turns to the site, and the site rides it.** The marker keeps its real
+ * latitude and longitude and turns with the sphere, so its position is always the
+ * reading, never decoration. Nothing here animates a *value*; rule 2 forbids
+ * inventing data, not showing a place.
  */
 export function Uplink({ target }: { target: TargetRef }) {
   const [info, setInfo] = useState<UplinkInfo | null>(null);
@@ -109,8 +116,10 @@ const MERIDIANS = [-60, -30, 0, 30, 60];
 /** Latitude circles, as a fraction of the radius. */
 const PARALLELS = [-0.66, -0.33, 0, 0.33, 0.66];
 
-/** One full turn, in milliseconds. */
-const PERIOD = 48_000;
+const TURN = Math.PI * 2;
+/** Where the site comes to rest: a little off centre, so the sphere still reads
+ *  as turned rather than as a target with a dot in the middle. */
+const REST = Math.PI / 9;
 
 /**
  * A wireframe globe that actually turns.
@@ -129,22 +138,38 @@ const PERIOD = 48_000;
  * than a dartboard, and it is why the parallels do not move: a latitude circle
  * is unchanged by rotation about the polar axis.
  *
- * Driven from `useTime` rather than a keyframe animation, because the site
+ * Driven from one phase rather than a keyframe animation, because the site
  * marker has to stay on the same sphere — it needs the same phase to know both
  * where it is and whether it is facing us.
+ *
+ * Memoised because the rail re-renders on every host sample, and motion answers
+ * a re-render by writing every attribute again.
+ *
+ * **It turns once, to face the site, and stops.** It used to spin on `useTime`,
+ * which rewrote the SVG on every frame for the life of the app, and hid the
+ * site for half of every turn while it was round the back.
  */
-function Globe({ lat, long }: { lat?: number; long?: number }) {
+const Globe = memo(function Globe({ lat, long }: { lat?: number; long?: number }) {
   const size = 108;
   const r = size / 2 - 4;
   const cx = size / 2;
   const cy = size / 2;
 
-  const time = useTime();
+  const phase = useMotionValue(0);
   const reduced = useReducedMotion();
-  // Modulo before scaling: `useTime` counts up for the life of the app, and a
-  // phase built from an ever-growing float loses precision in a window left
-  // open overnight.
-  const phase = useTransform(time, (t) => (reduced ? 0 : ((t % PERIOD) / PERIOD) * Math.PI * 2));
+  useEffect(() => {
+    if (long == null) return;
+    const from = phase.get();
+    const ahead = REST - (long * Math.PI) / 180 - from;
+    // The short way round, never most of a turn to arrive next door.
+    const to = from + ahead - TURN * Math.round(ahead / TURN);
+    if (reduced) {
+      phase.set(to);
+      return;
+    }
+    const turn = animate(phase, to, { duration: 0.9, ease: [0.2, 0.9, 0.3, 1] });
+    return () => turn.stop();
+  }, [long, phase, reduced]);
 
   return (
     <div className="grid place-items-center py-1">
@@ -173,7 +198,7 @@ function Globe({ lat, long }: { lat?: number; long?: number }) {
       </svg>
     </div>
   );
-}
+});
 
 /**
  * One meridian, as the ellipse it projects to at the current phase.

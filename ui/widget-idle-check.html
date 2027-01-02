@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- `hasBackend()` reads this; the check answers the calls itself. -->
+<meta name="rmux-shell" content="web" />
+<title>widget idle check</title>
+<body style="background:#0a0a0a;padding:16px">
+  <script>
+    // Before any module: motion keeps the `requestAnimationFrame` it finds at import.
+    window.__frames = 0;
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (f) => raf((t) => (window.__frames++, f(t)));
+  </script>
+  <script type="module" src="/widget-idle-check.ts"></script>
+</body>
