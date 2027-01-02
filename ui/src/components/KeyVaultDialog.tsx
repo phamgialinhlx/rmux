@@ -78,7 +78,7 @@ export function KeyVaultDialog({ onClose }: { onClose: () => void }) {
             onChange={(e) => setPassphrase(e.target.value)}
             placeholder="a passphrase only you know"
             disabled={!hub}
-            style={{ padding: "6px 8px", borderRadius: "var(--radius, 6px)", border: "1px solid var(--surface1)", background: "var(--surface0)", color: "var(--text)" }}
+            style={{ padding: "6px 8px", borderRadius: "var(--input-radius, var(--radius, 6px))", border: "var(--input-border-width, 1px) solid var(--input-border, var(--surface1))", background: "var(--input-bg, var(--surface0))", color: "var(--text)" }}
           />
         </label>
 

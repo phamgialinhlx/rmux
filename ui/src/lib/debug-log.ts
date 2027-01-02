@@ -57,6 +57,8 @@ export function syncDebugLogging(): void {
 // so its own poll sites start and stop logging in step.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
-    if (e.key === KEY) enabled = readStored();
+    if (e.key !== KEY) return;
+    enabled = readStored();
+    syncDebugLogging();
   });
 }

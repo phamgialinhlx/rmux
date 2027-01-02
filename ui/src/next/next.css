@@ -1,0 +1,827 @@
+/*
+ * Styles for the new UI. Every rule goes under `:root[data-ui="next"]`, so
+ * nothing here can change the current one.
+ */
+
+/* ── the sidebar (Sidebar.tsx) ─────────────────────────────────────────────
+   `.sb` supplies the tint and border, so glass and picture backgrounds keep
+   working. Rows are one fixed height and run edge to edge: no cards, no gaps. */
+:root[data-ui="next"] .nx {
+  /* The sizes people can change: `lib/sizes.ts`, `docs/customizing.md`. The
+     default lives in the fallback, so Settings or rmux.css only has to set it. */
+  --row: calc(var(--sidebar-row-height, 24px) * var(--font-scale, 1));
+  --indent: var(--sidebar-indent, 20px);
+  font-size: calc(var(--sidebar-text-size, 12px) * var(--font-scale, 1));
+
+  .nx-top {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+    height: 32px;
+    padding: 0 4px 0 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .nx-filter,
+  .nx-rename {
+    min-width: 0;
+    flex: 1 1 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  .nx-filter::placeholder {
+    color: var(--text-faint);
+  }
+  .nx-rename {
+    box-shadow: 0 1px 0 var(--accent, var(--text));
+  }
+  .nx-needs {
+    flex-shrink: 0;
+    padding: 2px 6px;
+    border-radius: var(--radius, 4px);
+    color: var(--st-blocked);
+    font-size: 0.9em;
+    white-space: nowrap;
+  }
+  .nx-needs:hover {
+    background: color-mix(in srgb, var(--st-blocked) 14%, transparent);
+  }
+  .nx-needs[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--st-blocked) 24%, transparent);
+  }
+
+  .nx-list {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
+
+  /* ── rows ── */
+  .nx-row {
+    display: flex;
+    /* Never shorter than its own text. */
+    height: max(var(--row), 1.5em);
+    align-items: center;
+    gap: 5px;
+    padding-right: 4px;
+    cursor: pointer;
+  }
+  .nx-row:hover,
+  .nx-row[data-open="true"] {
+    background: var(--sidebar-hover-bg, color-mix(in srgb, var(--text) 6%, transparent));
+  }
+  .nx-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-meta {
+    display: flex;
+    min-width: 0;
+    flex-shrink: 0;
+    gap: 4px;
+    padding-right: 4px;
+    color: var(--text-faint);
+    font-size: 0.85em;
+    white-space: nowrap;
+  }
+  .nx-chevron {
+    display: inline-flex;
+    width: 12px;
+    height: 100%;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+  .nx-chevron:hover {
+    color: var(--text);
+  }
+  .nx-term {
+    display: inline-flex;
+    width: 1.1em;
+    flex-shrink: 0;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+
+  /* The controls take the trailing text's place. Zero width rather than
+     `display: none`, so the keyboard can still reach them. */
+  .nx-actions {
+    display: flex;
+    width: 0;
+    flex-shrink: 0;
+    overflow: hidden;
+    margin-left: -5px;
+  }
+  .nx-row:hover .nx-actions,
+  .nx-row[data-open="true"] .nx-actions,
+  .nx-actions:has(:focus-visible) {
+    width: auto;
+    margin-left: auto;
+  }
+  .nx-row:hover .nx-meta,
+  .nx-row[data-open="true"] .nx-meta,
+  .nx-row:has(.nx-actions :focus-visible) .nx-meta {
+    display: none;
+  }
+  .nx-act {
+    display: inline-flex;
+    width: 20px;
+    height: min(20px, 100%);
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--button-radius, var(--radius, 4px));
+    color: var(--text-soft);
+  }
+  .nx-act:hover {
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    color: var(--text);
+  }
+
+  /* ── machine ── */
+  .nx-machine {
+    padding-left: 4px;
+    background: var(--sidebar-server-bg, color-mix(in srgb, var(--text) 5%, transparent));
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  .nx-machine:hover,
+  .nx-machine[data-open="true"] {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+  .nx-machine .nx-name {
+    flex: 0 1 auto;
+  }
+  .nx-machine .nx-meta {
+    margin-left: auto;
+  }
+  .nx-server {
+    display: inline-flex;
+    width: 12px;
+    flex-shrink: 0;
+    justify-content: center;
+  }
+  section + section {
+    margin-top: var(--sidebar-server-gap, 0px);
+  }
+  section + section .nx-machine {
+    border-top: 1px solid var(--border);
+  }
+
+  /* ── project: the name keeps its width, the branch takes what is left ── */
+  .nx-project {
+    padding-left: 4px;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .nx-project .nx-name {
+    flex: 0 1 auto;
+  }
+  .nx-project .nx-meta {
+    flex: 1 1000 0;
+    justify-content: flex-end;
+    font-weight: 400;
+  }
+  .nx-branch {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nx-ahead {
+    color: var(--green);
+  }
+  .nx-behind {
+    color: var(--red);
+  }
+
+  /* ── session ── */
+  .nx-session {
+    padding-left: var(--indent);
+    color: var(--text-soft);
+  }
+  .nx-session[data-dim="true"] {
+    color: var(--text-faint);
+  }
+  .nx-session[data-on-screen="true"] {
+    box-shadow: inset 2px 0 0 var(--text-faint);
+    color: var(--text);
+  }
+  .nx-session[data-active="true"] {
+    background: var(--sidebar-active-bg, color-mix(in srgb, var(--accent, var(--text)) 20%, transparent));
+    box-shadow: inset 2px 0 0 var(--accent, var(--text));
+    color: var(--text);
+  }
+  /* Panes sharing one tab are joined by a line. */
+  .nx-split {
+    position: relative;
+  }
+  .nx-split::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: calc(var(--indent) - 7px);
+    width: 1px;
+    background: var(--text-faint);
+  }
+
+  /* ── what hangs under a row ── */
+  .nx-sub {
+    display: block;
+    width: 100%;
+    padding: 0 8px 0 calc(var(--indent) + 2px);
+    color: var(--text-soft);
+    font-size: 0.85em;
+    line-height: 1.5;
+    text-align: left;
+  }
+  .nx-sub .sb-parent {
+    display: block;
+    overflow: hidden;
+    padding-bottom: 3px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nx-error {
+    padding-bottom: 4px;
+    color: var(--st-blocked);
+  }
+  .nx-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 8px 8px calc(var(--indent) + 2px);
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  .nx-confirm > span {
+    flex-basis: 100%;
+  }
+
+  .nx-flash {
+    animation: nx-flash 1.4s ease-out;
+  }
+
+  /* No hover on a touch screen (rmux-web on a tablet): keep the controls shown. */
+  @media (hover: none) {
+    .nx-actions {
+      width: auto;
+      margin-left: auto;
+    }
+  }
+}
+/* The tab bar is 30px tall and panes are placed 22px down, so their top edge — and
+   with it a border or corner set by the operator — was behind the bar. */
+:root[data-ui="next"] .pane-area {
+  --tile-bar-h: var(--tabbar-height, 30px);
+}
+
+@keyframes nx-flash {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+}
+
+/* ── settings (Settings.tsx) ───────────────────────────────────────────────
+   Sentence case at reading size: this is the one window people come to read.
+   The accent marks what is on or selected; red is only for a problem. */
+:root[data-ui="next"] .st {
+  --st-size: calc(13px * var(--font-scale, 1));
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--st-size);
+  line-height: 1.5;
+
+  :is(h1, h2) {
+    margin: 0;
+    font-weight: 600;
+  }
+  :is(button, select, input):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* ── pages ── */
+  .st-nav {
+    display: flex;
+    width: 200px;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 10px;
+    border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--sidebar-bg) 50%, transparent);
+  }
+  .st-search {
+    width: 100%;
+    padding: 5px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.92em;
+    outline: none;
+  }
+  .st-search:focus {
+    border-color: var(--accent);
+  }
+  .st-search::placeholder {
+    color: var(--text-faint);
+  }
+  .st-pages {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow-y: auto;
+  }
+  .st-group {
+    display: block;
+    padding: 10px 9px 3px;
+    color: var(--text-faint);
+    font-size: 0.82em;
+  }
+  .st-page {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 9px;
+    border-radius: var(--radius);
+    color: var(--text-soft);
+    text-align: left;
+  }
+  .st-page:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .st-page[aria-current] {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--text);
+  }
+  .st-file {
+    white-space: nowrap;
+  }
+  .st-badge {
+    flex-shrink: 0;
+  }
+  .st-file > span:first-child {
+    color: var(--accent);
+  }
+  .st-badge {
+    width: 7px;
+    height: 7px;
+    margin-left: auto;
+    border-radius: 50%;
+    background: var(--st-blocked);
+  }
+
+  /* ── the page ── */
+  .st-main {
+    min-width: 0;
+    flex: 1 1 0;
+    overflow-y: auto;
+    padding: 22px 28px 28px;
+  }
+  .st-view {
+    display: contents;
+  }
+  .st-view[hidden] {
+    display: none;
+  }
+  .st-main > *,
+  .st-view > *,
+  .st-panel > * {
+    max-width: 680px;
+  }
+  .st-header {
+    display: flex;
+    max-width: 680px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 14px;
+  }
+  .st-header h1 {
+    font-size: 1.4em;
+    line-height: 1.3;
+  }
+  .st-header p {
+    color: var(--text-soft);
+  }
+  .st-section {
+    padding: 18px 0 2px;
+    color: var(--text-soft);
+    font-size: 1em;
+  }
+  .st-empty {
+    color: var(--text-soft);
+  }
+
+  /* ── a setting ── */
+  .st-rows {
+    max-width: 680px;
+  }
+  .st-row {
+    display: flex;
+    max-width: 680px;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 28px;
+    padding: 11px 0;
+    border-top: 1px solid var(--border);
+  }
+  .st-text {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+  .st-text p {
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  .st-label {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .st-label label > span {
+    color: var(--text-soft);
+  }
+  .st-reset,
+  .st-key {
+    border-radius: 2px;
+    color: var(--text-faint);
+    font-size: 0.85em;
+  }
+  .st-reset {
+    color: var(--accent);
+  }
+  /* On the row you are on, so the page is not a wall of names. */
+  .st-row:not(:hover, :focus-within) .st-key {
+    opacity: 0;
+  }
+  .st-set {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px 16px;
+    padding-top: 8px;
+  }
+  .st-set label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .st-set input {
+    accent-color: var(--accent);
+  }
+  :is(.st-reset, .st-key):hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+  .st-text .st-warn {
+    color: var(--warn);
+  }
+  .st-text .st-bad {
+    color: var(--st-blocked);
+  }
+
+  /* ── controls ── */
+  .st-switch {
+    position: relative;
+    width: 34px;
+    height: 20px;
+    flex-shrink: 0;
+    border-radius: 10px;
+    background: var(--surface1);
+    transition: background var(--dur) var(--ease);
+  }
+  .st-switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text);
+    transition: transform var(--dur) var(--ease);
+  }
+  .st-switch[aria-checked="true"] {
+    background: var(--accent);
+  }
+  .st-switch[aria-checked="true"]::after {
+    background: var(--on-accent);
+    transform: translateX(14px);
+  }
+  .st-textbox {
+    width: 180px;
+    flex-shrink: 0;
+    padding: 4px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.92em;
+  }
+  .st-number {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 10px;
+  }
+  .st-number input {
+    width: 150px;
+    accent-color: var(--accent);
+  }
+  .st-number output {
+    min-width: 5ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .st-select,
+  .st-button {
+    flex-shrink: 0;
+    padding: 4px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.92em;
+  }
+  .st-select option {
+    background: var(--app-panel);
+  }
+  .st-button {
+    background: transparent;
+    white-space: nowrap;
+  }
+  .st-button:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .st-button:disabled {
+    color: var(--text-faint);
+  }
+  .st-primary:not(:disabled) {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .st-primary:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 85%, var(--text));
+  }
+  .st-open {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .st-open [role="alert"] {
+    color: var(--st-blocked);
+    font-size: 0.85em;
+  }
+
+  /* ── search results that are whole pages ── */
+  .st-links button {
+    display: flex;
+    width: 100%;
+    align-items: baseline;
+    gap: 12px;
+    padding: 7px 9px;
+    border-radius: var(--radius);
+    text-align: left;
+  }
+  .st-links button:hover {
+    background: var(--hover);
+  }
+  .st-links span:last-child {
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+
+  /* ── settings.json and rmux.css ── */
+  .st-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+    padding: 9px 12px;
+    border: 1px solid var(--st-blocked);
+    border-radius: var(--radius);
+  }
+  .st-main > .st-json {
+    display: flex;
+    max-width: none;
+    height: 100%;
+    flex-direction: column;
+  }
+  .st-json .st-header {
+    max-width: none;
+  }
+  .st-path {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .st-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  .st-json textarea {
+    min-height: 120px;
+    flex: 1 1 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.95em;
+    line-height: 1.6;
+    outline: none;
+    resize: none;
+    white-space: pre;
+  }
+  .st-json textarea:focus {
+    border-color: var(--accent);
+  }
+  .st-problems {
+    max-height: 30%;
+    flex-shrink: 0;
+    overflow-y: auto;
+    padding-top: 10px;
+    color: var(--st-blocked);
+    font-size: 0.92em;
+  }
+
+  /* ── the theme page ── */
+  .st-bad {
+    color: var(--st-blocked);
+  }
+  .st-themes {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    padding-top: 6px;
+  }
+  .st-theme {
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    text-align: left;
+  }
+  .st-theme:hover {
+    background: var(--hover);
+  }
+  .st-theme[aria-pressed="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .st-sample {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 8px 9px;
+  }
+  .st-sample i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+  }
+  .st-sample i:first-of-type {
+    margin-left: auto;
+  }
+  .st-theme-name {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 9px;
+    font-size: 0.9em;
+  }
+  .st-theme small {
+    color: var(--text-soft);
+    font-size: 0.9em;
+  }
+  .st-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 0 8px;
+  }
+  .st-title .st-section {
+    margin-right: auto;
+    padding: 0;
+  }
+  .st-colours {
+    display: grid;
+    grid-template-columns: 90px 1fr;
+    padding: 9px 0;
+    border-top: 1px solid var(--border);
+  }
+  .st-colours h3 {
+    margin: 0;
+    color: var(--text-soft);
+    font-size: 1em;
+    font-weight: 400;
+    line-height: 24px;
+  }
+  .st-colours > div {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+    gap: 4px 12px;
+  }
+  .st-colours label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.92em;
+  }
+  /* Painted by us: WKWebView draws a styled colour input black, whatever its
+     value. The input lies over it, unseen, to be clicked. */
+  .st-swatch {
+    position: relative;
+    width: 30px;
+    height: 20px;
+    flex-shrink: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+  }
+  .st-swatch:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .st-swatch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    opacity: 0;
+  }
+
+  /* ── which CSS file ── */
+  .st-tabs {
+    display: inline-flex;
+    margin-bottom: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+  }
+  .st-tabs button {
+    padding: 4px 12px;
+    color: var(--text-soft);
+  }
+  .st-tabs button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--text);
+  }
+
+  /* ── panels shared with the current UI: the page header names them already ── */
+  .st-panel > * > header > h2.kicker,
+  .st-panel > * > :first-child > :is(h2, span).kicker:first-child {
+    display: none;
+  }
+  .st-panel .btn,
+  .st-panel .chip {
+    font-family: inherit;
+    font-size: 0.92em;
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .st-panel .btn {
+    padding: 4px 10px;
+  }
+  .st-panel .btn-primary:not(:disabled) {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .st-panel :is(.micro, .kicker) {
+    color: var(--text-soft);
+    font-family: inherit;
+    font-size: 0.88em;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    text-transform: none;
+  }
+  .st-panel .kicker {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .st-panel .data {
+    font-size: 0.92em;
+  }
+  .st-panel input:is([type="checkbox"], [type="radio"]) {
+    accent-color: var(--accent) !important; /* set inline by the panels */
+  }
+}

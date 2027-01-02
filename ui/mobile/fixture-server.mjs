@@ -363,7 +363,8 @@ function statusEvents() {
 
 // ── the plugin ──────────────────────────────────────────────────────────────
 
-export function rmuxFixture() {
+/** `extra` answers commands this file does not — the desktop's (`fixture-desktop.mjs`). */
+export function rmuxFixture(extra = {}) {
   const conns = new Map();
   const handles = new Map(); // handle id → session
   let nextConn = 1;
@@ -386,14 +387,22 @@ export function rmuxFixture() {
   const sessionByName = (name) =>
     SESSIONS.find((s) => name === s.id || name === `claude-${s.id}` || name === `pi-${s.id}` || name === `codex-${s.id}`);
 
+  const draw = (session, args, conn) => {
+    const channel = channelOf(args.output);
+    const socket = conns.get(conn);
+    if (socket && channel != null) setTimeout(() => sendBytes(socket, channel, screen(session)), 150);
+  };
+
   const start = (args, conn) => {
     const session = sessionByName(String(args.sessionName ?? args.session ?? "")) ?? SESSIONS[0];
     const id = `fx-${session.id}`;
     handles.set(id, session);
-    const channel = channelOf(args.output);
-    const socket = conns.get(conn);
-    if (socket && channel != null) setTimeout(() => sendBytes(socket, channel, screen(session)), 150);
+    draw(session, args, conn);
     return { id };
+  };
+
+  const broadcast = (event, payload) => {
+    for (const socket of conns.values()) sendText(socket, { event, payload });
   };
 
   const answer = async (cmd, args, conn) => {
@@ -414,6 +423,15 @@ export function rmuxFixture() {
       case "pi_start":
       case "terminal_open":
         return start(args, conn);
+      // A pane that remounted: same handle, its screen again. An unknown handle
+      // fails, as it does for real, and the pane starts by name instead.
+      case "claude_attach":
+      case "terminal_attach": {
+        const session = handles.get(args.id);
+        if (!session) throw new Error(`no session ${args.id}`);
+        draw(session, args, conn);
+        return null;
+      }
       case "claude_state":
       case "codex_state": {
         const s = handles.get(args.id);
@@ -506,7 +524,7 @@ export function rmuxFixture() {
       case "codex_list_all_sessions":
         return [];
       default:
-        return null;
+        return Object.hasOwn(extra, cmd) ? await extra[cmd](args, broadcast) : null;
     }
   };
 

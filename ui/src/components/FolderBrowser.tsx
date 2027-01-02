@@ -246,7 +246,7 @@ export function FolderBrowser({
           folder a few levels down is type-type-Enter rather than click-click. */}
       <input
         className="data w-full px-2 py-[4px] text-[12px]"
-        style={{ background: "transparent", border: "1px solid var(--border)", color: "var(--text)" }}
+        style={{ background: "var(--input-bg, transparent)", borderRadius: "var(--input-radius, 0)", border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))", color: "var(--text)" }}
         placeholder="Search folders…"
         aria-label="Search folders in this directory"
         value={filter}
@@ -275,8 +275,8 @@ export function FolderBrowser({
               autoFocus
               className="data min-w-0 flex-1 px-2 py-[4px] text-[12px]"
               style={{
-                background: "transparent",
-                border: "1px solid var(--border)",
+                background: "var(--input-bg, transparent)",
+                borderRadius: "var(--input-radius, 0)", border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))",
                 color: "var(--text)",
               }}
               placeholder={`new folder in ${path.split("/").filter(Boolean).pop() ?? path}`}

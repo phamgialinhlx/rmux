@@ -26,7 +26,7 @@ import { readGoals, type Goals as GoalsShape } from "../../lib/goals";
  * rather than drawing two empty bars, which would read as "you have done
  * nothing" instead of "nothing is being measured".
  */
-export function Goals() {
+export function Goals({ onOpen }: { /** Opens Progress; absent where something else on screen does. */ onOpen?: () => void }) {
   const [goals, setGoals] = useState<GoalsShape>(readGoals);
   const [today, setToday] = useState(() => daySummary());
   const [minutes, setMinutes] = useState(() => Math.round(daySummary().seconds / 60));
@@ -49,8 +49,21 @@ export function Goals() {
     };
   }, []);
 
+  const open = onOpen && (
+    <button type="button" className="chip self-start" onClick={onOpen}>
+      OPEN PROGRESS
+    </button>
+  );
+
   if (goals.tasks <= 0 && goals.minutes <= 0) {
-    return (
+    return open ? (
+      <div className="flex flex-col gap-2">
+        <span className="micro" style={{ color: "var(--text-faint)" }}>
+          NO TARGETS SET
+        </span>
+        {open}
+      </div>
+    ) : (
       <span className="micro" style={{ color: "var(--text-faint)" }}>
         NO TARGETS — SET THEM IN PROGRESS
       </span>
@@ -72,6 +85,7 @@ export function Goals() {
           }
         />
       )}
+      {open}
     </div>
   );
 }

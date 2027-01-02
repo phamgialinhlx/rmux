@@ -10,6 +10,8 @@ mod askpass;
 mod clipboard;
 mod background;
 mod cli_install;
+mod config_file;
+mod config_watch;
 mod control;
 mod notify;
 mod redstone;
@@ -96,11 +98,14 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'stat
             logs::log_export,
             logs::set_debug_logging,
             logs::log_event,
-            theme::theme_state,
-            theme::theme_save,
-            theme::theme_set_active,
-            theme::theme_set_auto,
-            theme::theme_delete,
+            theme::theme_legacy,
+            config_file::config_read,
+            config_file::config_write,
+            config_file::config_themes,
+            config_file::config_remove,
+            config_file::config_versions,
+            config_file::config_version,
+            config_file::config_open,
             updates::update_status,
             updates::update_configure,
             updates::update_check,
@@ -199,7 +204,7 @@ pub fn run() {
         .manage(control::ControlState::default())
         .manage(notify::NotifyStore::default())
         .manage(uplink::UplinkStore::default())
-        .manage(theme::ThemeStore::default())
+        .manage(config_file::ConfigStore::default())
         .manage(updates::UpdateStore::default())
         .invoke_handler(invoke_handler())
         .setup(|app| {
@@ -252,9 +257,9 @@ pub fn run() {
                 control::start(handle, forwards).await;
             });
 
-            // Watch theme.toml so an external hand-edit repaints the running app.
+            // Watch the config files so an external hand-edit repaints the running app.
             // Best-effort: without it, edits are picked up on the next launch.
-            theme::start_watcher(app.handle().clone());
+            config_file::start_watcher(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

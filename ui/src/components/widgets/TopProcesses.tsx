@@ -329,7 +329,9 @@ export function TopProcesses({
           style={{
             display: "inline-flex",
             gap: 2,
-            border: "1px solid var(--border)",
+            border: "var(--button-border-width, 1px) solid var(--button-border, var(--border))",
+            borderRadius: "var(--button-radius, 0)",
+            overflow: "hidden",
             padding: 1,
           }}
         >

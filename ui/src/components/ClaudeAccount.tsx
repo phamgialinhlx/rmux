@@ -205,7 +205,7 @@ export function ClaudeAccountWidget() {
             placeholder="sk-ant-api… / oat… / admin…"
             aria-label="Claude credential"
             className="data inset px-1 py-[2px] text-[10.5px] outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
             onChange={(e) => setToken(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && token.trim()) void save();

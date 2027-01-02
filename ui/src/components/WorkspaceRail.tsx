@@ -68,7 +68,7 @@ import { canHibernate } from "./SessionPower";
  * working, idle, unknown. The marks are **static**; nothing here spins.
  */
 
-const RAIL_DEFAULT = 240;
+export const RAIL_DEFAULT = 240;
 
 // ── persisted view state ─────────────────────────────────────────────────────
 
@@ -103,7 +103,7 @@ function writeString(key: string, value: string) {
 }
 
 /** Machines folded shut. Kept from the tree rail's key so a fold survives. */
-const FOLD_KEY = "rmux.rail.folded.v3";
+export const FOLD_KEY = "rmux.rail.folded.v3";
 /** Spaces opened to show their tabs. Closed is the default — herdr's look. */
 const EXPANDED_KEY = "rmux.sidebar.expanded";
 const SPLIT_KEY = "rmux.sidebar.split";
@@ -111,7 +111,7 @@ const SORT_KEY = "rmux.sidebar.agentSort";
 const SPLIT_MIN = 0.15;
 const SPLIT_MAX = 0.85;
 
-function useToggleSet(key: string) {
+export function useToggleSet(key: string) {
   const [set, setSet] = useState<Set<string>>(() => readSet(key));
   const toggle = useCallback(
     (id: string) =>
@@ -143,7 +143,7 @@ export function matchesSearch(name: string, query: string): boolean {
     .every((word) => haystack.includes(word));
 }
 
-function serverLabel(server: Server): string {
+export function serverLabel(server: Server): string {
   const t = server.target;
   if (!t.host) return "local";
   return `${t.user ? `${t.user}@` : ""}${t.host}${t.port ? `:${t.port}` : ""}`;
@@ -178,7 +178,7 @@ export function rowSurface(active: boolean, onScreen: boolean) {
 
 /** A state glyph in a fixed cell. `null` (a terminal, a group of terminals)
  *  keeps the cell, so labels stay in one column, and draws nothing. */
-function StateMark({ state }: { state: AgentState | null }) {
+export function StateMark({ state }: { state: AgentState | null }) {
   const style = useIndicatorStyle();
   if (!state) return <span className="sb-state" aria-hidden="true" />;
   return (
@@ -191,7 +191,7 @@ function StateMark({ state }: { state: AgentState | null }) {
 
 // ── the derived model ────────────────────────────────────────────────────────
 
-type SpaceModel = {
+export type SpaceModel = {
   project: Project;
   /** 1-based, over every space on every machine, independent of the search —
    *  a number that changes while you type is not something to remember. */
@@ -201,7 +201,7 @@ type SpaceModel = {
   visible: Set<string> | null;
 };
 
-type MachineModel = { server: Server; state: AgentState | null; spaces: SpaceModel[] };
+export type MachineModel = { server: Server; state: AgentState | null; spaces: SpaceModel[] };
 
 type AgentRow = {
   session: SessionV3;
@@ -212,7 +212,7 @@ type AgentRow = {
   parentName?: string;
 };
 
-function useSidebarModel(query: string) {
+export function useSidebarModel(query: string) {
   const servers = useWorkspace((s) => s.servers);
   const projects = useWorkspace((s) => s.projects);
   const sessions = useWorkspace((s) => s.sessions);
@@ -330,7 +330,7 @@ function SessionItem({
       defaultValue={session.name}
       aria-label="Session name"
       className="data inset min-w-0 flex-1 px-1 py-[1px] text-[12px] outline-none"
-      style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+      style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => {
         rename(session.id, e.currentTarget.value);
@@ -653,7 +653,7 @@ function TabBlock({
             defaultValue={label}
             aria-label="Tab name"
             className="data inset min-w-0 flex-1 px-1 text-[11px] outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
             onClick={(e) => e.stopPropagation()}
             onFocus={(e) => e.currentTarget.select()}
             onBlur={(e) => {
@@ -703,7 +703,7 @@ function BranchLine({ branch }: { branch: GitBranch }) {
  * (the row's own accent edge says the same), the others muted, so the sidebar
  * answers "which projects am I looking at" without counting panes.
  */
-function TileMark({ n, focused }: { n: number; focused: boolean }) {
+export function TileMark({ n, focused }: { n: number; focused: boolean }) {
   return (
     <span className="sb-tile" data-focused={focused} title={`On screen — tile ${n}${focused ? " (focused)" : ""}`}>
       <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true">
@@ -855,7 +855,7 @@ function SpaceRow({
               spellCheck={false}
               aria-label="Project name"
               className="data inset min-w-0 flex-1 px-1 text-[12px] outline-none"
-              style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+              style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
               onClick={(e) => e.stopPropagation()}
               onBlur={(e) => {
                 const next = e.currentTarget.value.trim();
@@ -1206,15 +1206,14 @@ function MachineGroup({
 
 // ── the sidebar ──────────────────────────────────────────────────────────────
 
-export function WorkspaceRail({
-  onConnectServer,
-  onNewProject,
-}: {
+export type SidebarProps = {
   /** Opens the host-picker (ssh-config aliases + manual) to connect a Server. */
   onConnectServer: () => void;
   /** Opens the folder-picker on a Server to create a Project. */
   onNewProject: (serverId: string) => void;
-}) {
+};
+
+export function WorkspaceRail({ onConnectServer, onNewProject }: SidebarProps) {
   const servers = useWorkspace((s) => s.servers);
   const toggleRail = useWorkspace((s) => s.toggleRail);
   const active = useWorkspace((s) => s.activeSession);
@@ -1425,7 +1424,7 @@ export function WorkspaceRail({
  * loud-switch rule. Only for a chain: a fixed profile cannot change under the
  * operator, so naming it on every row would be noise.
  */
-function ProfileLine({ session }: { session: SessionV3 }) {
+export function ProfileLine({ session }: { session: SessionV3 }) {
   const chained = isChainId(session.modelProfile);
   const names = useProfileNames(chained);
   if (!chained) return null;
@@ -1440,7 +1439,7 @@ function ProfileLine({ session }: { session: SessionV3 }) {
 
 // ── glyphs ───────────────────────────────────────────────────────────────────
 /** Terminal glyph: a prompt mark (`>_`). Rule 3 — inline SVG, square caps. */
-function TerminalMark({ color = "var(--text-faint)" }: { color?: string }) {
+export function TerminalMark({ color = "var(--text-faint)" }: { color?: string }) {
   return (
     <svg
       width="11"
@@ -1559,7 +1558,7 @@ export function CodexMark({ color = "var(--text-soft)" }: { color?: string }) {
   );
 }
 
-function CloseIcon() {
+export function CloseIcon() {
   return (
     <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="square" aria-hidden="true">
       <path d="M18 6L6 18M6 6l12 12" />
@@ -1567,7 +1566,7 @@ function CloseIcon() {
   );
 }
 
-function PlusIcon() {
+export function PlusIcon() {
   return (
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="square" aria-hidden="true">
       <path d="M12 5v14M5 12h14" />
@@ -1577,7 +1576,7 @@ function PlusIcon() {
 
 /** Folder glyph — the explicit "open this project's files" affordance, because
  *  the uppercase label reads as a section header, not a button. Rule 3. */
-function FolderIcon() {
+export function FolderIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
       <path d="M3 6v13h18V8h-9l-2-2H3z" />
@@ -1588,7 +1587,7 @@ function FolderIcon() {
 /** Server-rack glyph for HOST — the machine itself, not one of its readouts
  *  (processes, ports, metrics all belong to the box). Stacked rectangles fit the
  *  zero-radius language; the two square LEDs are where a status tint could go. */
-function HostIcon() {
+export function HostIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
       <rect x="3" y="4" width="18" height="7" />

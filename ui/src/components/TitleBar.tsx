@@ -1,3 +1,6 @@
+import { useSetting } from "../lib/settings-file";
+import { SETTINGS } from "../lib/settings-registry";
+
 /**
  * The window's drag handle.
  *
@@ -28,19 +31,23 @@
  * height does not clip them — this is purely how much of our own chrome sits up top.
  */
 
-/** Height of the drag band. Exported so layouts can offset content by it. */
-export const TITLE_BAR_HEIGHT = 34;
+/** Height of the drag band, for layouts to offset content by. A CSS value, because
+ *  the operator may set it (`lib/sizes.ts`). */
+export const TITLE_BAR_HEIGHT = "var(--titlebar-height, 34px)";
+
+const NAME = SETTINGS.find((s) => s.key === "titleBar.text")!;
 
 export function TitleBar({ children }: { children?: React.ReactNode }) {
+  const name = useSetting(NAME) as string;
   const isMac = navigator.userAgent.includes("Mac");
 
   return (
     <div
       data-tauri-drag-region="deep"
-      className="chrome-black fixed inset-x-0 top-0 z-50 flex items-center justify-between pr-4"
+      className="title-bar chrome-black fixed inset-x-0 top-0 z-50 flex items-center justify-between pr-4"
       style={{ height: TITLE_BAR_HEIGHT, paddingLeft: isMac ? 82 : 16 }}
     >
-      <span className="micro select-none">rmux</span>
+      <span className="app-name micro select-none truncate">{name}</span>
       {children}
     </div>
   );

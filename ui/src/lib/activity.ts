@@ -1,3 +1,5 @@
+import { progressEnabled } from "./progress-setting";
+
 /**
  * What the operator actually did today.
  *
@@ -135,6 +137,7 @@ function write(activity: Activity): void {
  * two full `JSON.stringify`s of the store to do it; it runs on a timer.
  */
 function mutate(change: (activity: Activity, today: string) => void): void {
+  if (!progressEnabled()) return;
   const activity = readActivity();
   const today = dayKey();
   activity.since ??= today;

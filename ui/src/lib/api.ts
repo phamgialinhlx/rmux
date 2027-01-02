@@ -3,11 +3,10 @@ import { hasBackend, invoke, isTauri, type Channel } from "./bridge";
 import type { Theme } from "./theme";
 import type { UpdateStatus } from "./updates";
 
-/**
- * The theme config as Rust serves it: which theme is active, plus only the
- * operator's saved themes. The UI merges its code-defined built-ins on top — a
- * built-in may be `active` without appearing in `userThemes`.
- */
+/** A hand-editable file in `~/.rmux`; `text` is null when it does not exist. */
+export type ConfigFile = { name: string; text: string | null; path: string; /** Edited outside rmux. */ external: boolean };
+
+/** An old `theme.toml`. Built-in themes may be named without being in it. */
 export type ThemeState = {
   active: string;
   userThemes: Theme[];
@@ -824,18 +823,20 @@ export const api = {
   glassStatus: () => call<GlassStatus>("glass_status"),
   setGlass: (options: GlassOptions) => call<GlassStatus>("set_glass", { options }),
 
-  // --- the theme (ANSI palette) ---------------------------------------------
-  //
-  // The file is canonical (`src-tauri/src/theme.rs`). Rust stores only the
-  // operator's themes plus which one is active; the built-in palettes are the
-  // UI's (`lib/theme.ts`), merged over what this returns.
-  themeState: () => call<ThemeState>("theme_state"),
-  /** Create or update a user theme. Rust refuses a built-in name. */
-  themeSave: (theme: Theme) => call<ThemeState>("theme_save", { theme }),
-  themeSetActive: (name: string) => call<ThemeState>("theme_set_active", { name }),
-  themeSetAuto: (autoSwitch: boolean, lightName: string, darkName: string) =>
-    call<ThemeState>("theme_set_auto", { autoSwitch, lightName, darkName }),
-  themeDelete: (name: string) => call<ThemeState>("theme_delete", { name }),
+  // --- settings.json, rmux.css and themes/*.css (`src-tauri/src/config_file.rs`)
+  configRead: (name: string) => call<ConfigFile>("config_read", { name }),
+  /** Refused unless the file still holds `expected` (null: no file). */
+  configWrite: (name: string, text: string, expected: string | null, separate = false) => call<ConfigFile>("config_write", { name, text, expected, separate }),
+  configThemes: () => call<ConfigFile[]>("config_themes"),
+  /** Themes only. Refused, like a write, when the file no longer holds `expected`. */
+  configRemove: (name: string, expected: string) => call<void>("config_remove", { name, expected }),
+  /** Earlier versions, newest first; `id` is when it was replaced, in ms. */
+  configVersions: (name: string) => call<{ id: string }[]>("config_versions", { name }),
+  configVersion: (name: string, id: string) => call<string>("config_version", { name, id }),
+  /** What an older rmux kept in `theme.toml`. Read once (`themes.ts`). */
+  themeLegacy: () => call<ThemeState | null>("theme_legacy"),
+  /** In the operator's own text editor. */
+  configOpen: (name: string) => call<void>("config_open", { name }),
 
   // --- the Claude credential ------------------------------------------------
   //

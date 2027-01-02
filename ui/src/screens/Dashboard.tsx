@@ -288,7 +288,7 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
           <section className="flex flex-col gap-2">
             <span className="micro">BY SESSION</span>
             {data.rows.length === 0 ? (
-              <p className="data inset px-3 py-3 text-[11px]" style={{ color: "var(--text-faint)", border: "1px solid var(--border)" }}>
+              <p className="data inset px-3 py-3 text-[11px]" style={{ color: "var(--text-faint)", border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
                 Nothing recorded {isToday ? "yet today" : "on this day"}.
               </p>
             ) : (
@@ -335,7 +335,7 @@ export function Dashboard({ onClose }: { onClose: () => void }) {
             <span className="micro">ACHIEVEMENTS</span>
             <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))" }}>
               {milestones(data, allTimeTasks).map((m) => (
-                <div key={m.id} className="inset flex flex-col gap-1 px-2 py-2" style={{ border: "1px solid var(--border)" }}>
+                <div key={m.id} className="inset flex flex-col gap-1 px-2 py-2" style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="micro" style={{ color: m.reached ? "var(--text)" : "var(--text-faint)" }}>
                       {m.label}
@@ -400,7 +400,7 @@ function GoalEditor({
   return (
     <form
       className="inset flex items-end gap-3 px-3 py-2"
-      style={{ border: "1px solid var(--border)" }}
+      style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}
       onSubmit={(e) => {
         e.preventDefault();
         onDone({ tasks: Number(tasks) || 0, minutes: Number(minutes) || 0 });
@@ -438,7 +438,7 @@ function GoalEditor({
 
 function Card({ children }: { children: React.ReactNode }) {
   return (
-    <div className="inset px-3 py-3" style={{ border: "1px solid var(--border)" }}>
+    <div className="inset px-3 py-3" style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
       {children}
     </div>
   );

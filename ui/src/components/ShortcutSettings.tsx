@@ -14,6 +14,7 @@ import {
   type ActionId,
   type Bindings,
 } from "../lib/shortcuts";
+import { useProgressEnabled } from "../lib/progress-setting";
 import {
   PREFIX_ACTIONS,
   defaultConfig,
@@ -47,6 +48,7 @@ import {
  */
 export function ShortcutSettings() {
   const [bindings, setBindings] = useState<Bindings>(() => readBindings());
+  const progressOn = useProgressEnabled();
   const [capturing, setCapturing] = useState<ActionId | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -138,7 +140,7 @@ export function ShortcutSettings() {
       </p>
 
       <ul className="flex flex-col">
-        {ACTIONS.map((action) => {
+        {ACTIONS.filter((a) => a.id !== "progress" || progressOn).map((action) => {
           const isCapturing = capturing === action.id;
           const clash = clashing.has(action.id);
           return (

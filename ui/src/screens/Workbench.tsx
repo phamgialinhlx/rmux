@@ -1,11 +1,11 @@
 import { startHibernateWatch } from "../lib/hibernate-watch";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
 
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { Metrics } from "../components/Metrics";
 import { WorkspaceNewSessionLayer, type NewMode } from "../components/WorkspaceNewSession";
 import { WorkspaceDeck } from "../components/WorkspaceDeck";
-import { WorkspaceRail } from "../components/WorkspaceRail";
+import { WorkspaceRail, type SidebarProps } from "../components/WorkspaceRail";
 import { WidgetRail, type Active } from "../components/WidgetRail";
 import { AlertStack } from "../components/AlertStack";
 import { TitleBar, TITLE_BAR_HEIGHT } from "../components/TitleBar";
@@ -14,10 +14,13 @@ import { TransfersControl } from "../components/Transfers";
 import { SyncControl } from "../components/SyncControl";
 import { UpdateStrip } from "../components/UpdateStrip";
 import { visibleLeaves } from "../lib/layout-tree";
-import { readHandsFree, useHandsFree, writeHandsFree } from "../lib/hands-free";
+import { useHandsFree, useHandsFreeOn, writeHandsFree } from "../lib/hands-free";
+import { useBarItems } from "../lib/bottom-bar";
+import { publishShownUi, type UiVersion } from "../lib/ui-version";
 import type { SessionStatus } from "../lib/workspace-model";
 import { useWorkspace } from "../lib/workspace";
 import { startAttentionWatch } from "../lib/attention";
+import { useProgressEnabled } from "../lib/progress-setting";
 import { useShortcuts } from "../lib/use-shortcuts";
 import { usePrefixKeys } from "../lib/use-prefix-mode";
 import { prefixOwns } from "../lib/prefix-runtime";
@@ -42,7 +45,16 @@ import { Dashboard } from "./Dashboard";
  * app's job is not "edit this folder" — it is "keep several pieces of work
  * moving across several machines, and tell me which one needs me".
  */
-export function Workbench() {
+export type WorkbenchProps = {
+  Sidebar?: ComponentType<SidebarProps>;
+  /** Which UI this is, for the few defaults that differ. */
+  ui?: UiVersion;
+};
+
+export function Workbench({ Sidebar = WorkspaceRail, ui = "current" }: WorkbenchProps) {
+  const progressOn = useProgressEnabled();
+  const bar = useBarItems(ui);
+  useEffect(() => publishShownUi(ui), [ui]);
   // The rail's status for sessions that are not on screen. Started here rather
   // than in a pane, because a pane only exists for a session you can see.
   useEffect(() => startStatusWatch(), []);
@@ -65,7 +77,7 @@ export function Workbench() {
   useEffect(() => startSessionHistory(), []);
   // One watcher for the whole app: attention is singular, so counting it per
   // pane would credit every mounted session at once. See `lib/attention.ts`.
-  useEffect(() => startAttentionWatch(), []);
+  useEffect(() => (progressOn ? startAttentionWatch() : undefined), [progressOn]);
   // Auto-bridge every server to Redstone when signed in — mounted here, above
   // the panels, so it runs regardless of which panel is open. All guards live
   // inside the engine. See `lib/redstone-auto-bridge.ts`.
@@ -87,8 +99,15 @@ export function Workbench() {
   const targetOf = useWorkspace((s) => s.targetOf);
 
   const [newMode, setNewMode] = useState<NewMode | null>(null);
-  const [dashboard, setDashboard] = useState(false);
-  const [handsFree, setHandsFree] = useState(readHandsFree);
+  const [dashboardOpen, setDashboard] = useState(false);
+  const dashboard = dashboardOpen && progressOn;
+  // Switched off while open: forget it, or switching it on again would reopen it.
+  useEffect(() => {
+    if (!progressOn) setDashboard(false);
+  }, [progressOn]);
+  // Stable, because `useShortcuts` re-registers its listener when this changes.
+  const onProgress = useCallback((open: boolean) => setDashboard(open && progressOn), [progressOn]);
+  const handsFree = useHandsFreeOn();
   /**
    * The session hands-free last moved to, shown briefly on its own chip.
    *
@@ -101,7 +120,7 @@ export function Workbench() {
 
   // The keyboard, bound once for the whole workbench. See `use-shortcuts.ts`
   // for why it is one listener and why it bubbles rather than captures.
-  useShortcuts({ progressOpen: dashboard, onProgress: setDashboard });
+  useShortcuts({ progressOpen: dashboard, onProgress });
   // herdr's prefix layer (`ctrl+b` then a key), on top of the Mod chords above.
   // See `prefix-runtime.ts` for where it intercepts and why.
   usePrefixKeys({
@@ -310,7 +329,7 @@ export function Workbench() {
               a border — unmounted, so the panes take the whole width and its
               branch poll stops. The footer's left icon is the way back. */}
           {!railCollapsed && (
-            <WorkspaceRail
+            <Sidebar
               onConnectServer={() => setNewMode({ kind: "server" })}
               onNewProject={(serverId) => setNewMode({ kind: "project", serverId })}
             />
@@ -324,15 +343,15 @@ export function Workbench() {
               pollers stop (off means off) and no border is left behind. */}
           {!widgetsCollapsed && (
             <ErrorBoundary label="Instruments">
-              <WidgetRail session={activeCtx} />
+              <WidgetRail session={activeCtx} onOpenProgress={bar.progress ? undefined : () => setDashboard(true)} />
             </ErrorBoundary>
           )}
         </div>
         )}
 
         <footer
-          className="chrome-black relative flex shrink-0 items-center gap-4 border-t px-3 py-1"
-          style={{ borderColor: "var(--border)" }}
+          className="bottom-bar chrome-black relative flex shrink-0 items-center gap-4 border-t"
+          style={{ borderColor: "var(--bottombar-border, var(--border))", padding: "var(--bottombar-padding, 4px 12px)" }}
         >
           {/* PREFIX / NAVIGATE / RESIZE take over this row while active. */}
           <ModeBar />
@@ -391,49 +410,53 @@ export function Workbench() {
             {/* Hands-free. In the footer beside the other whole-workbench
                 switches, because it changes how the app behaves rather than
                 what a pane shows — and because a mode you cannot see the state
-                of is a mode you turn on by accident and never find again. */}
-            <button
-              type="button"
-              className="chip"
-              aria-pressed={handsFree}
-              onClick={() => {
-                const next = !handsFree;
-                setHandsFree(next);
-                writeHandsFree(next);
-              }}
-              title={
-                handsFree
-                  ? "Hands-free is on — the cursor moves to a session as it finishes or asks. It waits while you are typing."
-                  : "Hands-free: put the cursor in an on-screen pane as soon as its session finishes or asks you something"
-              }
-              style={{
-                color: handsFree ? "var(--text)" : undefined,
-                background: handsFree ? "var(--hover)" : undefined,
-              }}
-            >
-              {/* Names where it went, then goes quiet. A mode that narrates
-                  every move becomes noise; one that never explains a jump
-                  leaves you wondering what you pressed. */}
-              {wentTo ? `→ ${wentTo}` : "HANDS-FREE"}
-            </button>
+                of is a mode you turn on by accident and never find again.
+                Hidden in Settings, it still appears while it names a move: a
+                cursor that jumps with no reason given reads as a fault. */}
+            {(bar.handsFree || wentTo) && (
+              <button
+                type="button"
+                className="chip"
+                aria-pressed={handsFree}
+                onClick={() => writeHandsFree(!handsFree)}
+                title={
+                  handsFree
+                    ? "Hands-free is on — the cursor moves to a session as it finishes or asks. It waits while you are typing."
+                    : "Hands-free: put the cursor in an on-screen pane as soon as its session finishes or asks you something"
+                }
+                style={{
+                  color: handsFree ? "var(--text)" : undefined,
+                  background: handsFree ? "var(--hover)" : undefined,
+                }}
+              >
+                {/* Names where it went, then goes quiet. A mode that narrates
+                    every move becomes noise; one that never explains a jump
+                    leaves you wondering what you pressed. */}
+                {wentTo ? `→ ${wentTo}` : "HANDS-FREE"}
+              </button>
+            )}
 
-            <button
-              type="button"
-              className="chip"
-              onClick={() => setDashboard((on) => !on)}
-              title="Tasks, time, charts and goals across every session"
-              style={{ color: dashboard ? "var(--text)" : undefined, background: dashboard ? "var(--hover)" : undefined }}
-            >
-              PROGRESS
-            </button>
+            {bar.progress && progressOn && (
+              <button
+                type="button"
+                className="chip"
+                onClick={() => setDashboard((on) => !on)}
+                title="Tasks, time, charts and goals across every session"
+                style={{ color: dashboard ? "var(--text)" : undefined, background: dashboard ? "var(--hover)" : undefined }}
+              >
+                PROGRESS
+              </button>
+            )}
 
             <TransfersControl />
 
             <SyncControl />
 
-            <div className="flex items-center gap-1">
-              <SavedViews />
-            </div>
+            {bar.layouts && (
+              <div className="flex items-center gap-1">
+                <SavedViews />
+              </div>
+            )}
 
             {activeTarget && <Metrics target={activeTarget} />}
 

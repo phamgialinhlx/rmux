@@ -22,6 +22,8 @@ import { contextLimit } from "../lib/context-window";
 import { ContextMeter } from "./ContextMeter";
 import { basename } from "../lib/workspace-model";
 import { useRailWidth } from "../lib/rail-width";
+import { useProgressEnabled } from "../lib/progress-setting";
+import { INSTRUMENTS, INSTRUMENTS_ENABLED_KEY, INSTRUMENTS_KNOWN_KEY, INSTRUMENTS_ORDER_KEY, type InstrumentId } from "../lib/instruments";
 import { RailGrip } from "./RailGrip";
 import { Goals } from "./widgets/Goals";
 import { useWorkspace } from "../lib/workspace";
@@ -96,7 +98,7 @@ function Widget({
   note?: React.ReactNode;
 }) {
   return (
-    <section className="inset" style={{ border: "1px solid var(--border)" }}>
+    <section className="inset" style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
       <header
         className="flex items-center justify-between border-b px-2 py-[5px]"
         style={{
@@ -520,11 +522,8 @@ function SessionWidget({
  * widget added after someone first dragged one is invisible to them forever,
  * with nothing to suggest why.
  */
-const INSTRUMENTS = ["clock", "goals", "host", "processes", "uplink", "usage", "sent", "note", "session"] as const;
-type InstrumentId = (typeof INSTRUMENTS)[number];
-
-const ORDER_KEY = "rmux.widgetRail.order";
-const ENABLED_KEY = "rmux.widgetRail.enabled";
+const ORDER_KEY = INSTRUMENTS_ORDER_KEY;
+const ENABLED_KEY = INSTRUMENTS_ENABLED_KEY;
 /**
  * Which instruments existed when the preference above was written.
  *
@@ -533,7 +532,7 @@ const ENABLED_KEY = "rmux.widgetRail.enabled";
  * those want opposite treatment. Storing the vocabulary alongside the choice
  * makes the difference readable.
  */
-const KNOWN_KEY = "rmux.widgetRail.known";
+const KNOWN_KEY = INSTRUMENTS_KNOWN_KEY;
 
 /**
  * Which instruments are switched on.
@@ -620,10 +619,12 @@ function Instrument({
   id,
   session,
   host,
+  onOpenProgress,
 }: {
   id: InstrumentId;
   session: Active;
   host: ReturnType<typeof useHostSample>;
+  onOpenProgress?: () => void;
 }) {
   // Dragging is started by the header, not by the item — see `Widget`. Without
   // `dragListener={false}` the whole widget is a drag surface and the rail
@@ -642,7 +643,7 @@ function Instrument({
       case "goals":
         return (
           <Widget title="TODAY" onDragStart={start}>
-            <Goals />
+            <Goals onOpen={onOpenProgress} />
           </Widget>
         );
       case "host":
@@ -693,9 +694,29 @@ function Instrument({
 }
 
 /** The instruments, in the operator's own order. */
-function Instruments({ session, customising }: { session: Active; customising: boolean }) {
+function Instruments({
+  session,
+  customising,
+  onOpenProgress,
+}: {
+  session: Active;
+  customising: boolean;
+  onOpenProgress?: () => void;
+}) {
+  const progressOn = useProgressEnabled();
+  /** TODAY is Progress's own instrument: with Progress off it is not offered either. */
+  const offered = (id: InstrumentId) => id !== "goals" || progressOn;
   const [order, setOrder] = useState<InstrumentId[]>(readOrder);
   const [enabled, setEnabled] = useState<Set<InstrumentId>>(readEnabled);
+  // Changed in settings.json, or in another window.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === ORDER_KEY) setOrder(readOrder());
+      if (e.key === ENABLED_KEY) setEnabled(readEnabled());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   // Polled once here and shared, so HOST and TOP PROCESSES can be ordered
   // independently without doubling the ssh traffic behind them — and not polled
@@ -732,7 +753,7 @@ function Instruments({ session, customising }: { session: Active; customising: b
     return (
       <div className="flex flex-col gap-[2px] p-2">
         <span className="micro pb-1">SHOW</span>
-        {order.map((id) => (
+        {order.filter(offered).map((id) => (
           <button
             key={id}
             type="button"
@@ -768,8 +789,8 @@ function Instruments({ session, customising }: { session: Active; customising: b
 
   return (
     <Reorder.Group axis="y" values={order} onReorder={reorder} className="flex flex-col">
-      {order.filter((id) => enabled.has(id)).map((id) => (
-        <Instrument key={id} id={id} session={session} host={host} />
+      {order.filter((id) => enabled.has(id) && offered(id)).map((id) => (
+        <Instrument key={id} id={id} session={session} host={host} onOpenProgress={onOpenProgress} />
       ))}
     </Reorder.Group>
   );
@@ -788,7 +809,14 @@ const LABELS: Record<InstrumentId, string> = {
   session: "SESSION",
 };
 
-export function WidgetRail({ session }: { session: Active | null }) {
+export function WidgetRail({
+  session,
+  onOpenProgress,
+}: {
+  session: Active | null;
+  /** Set when TODAY is the way into Progress; see `Workbench`. */
+  onOpenProgress?: () => void;
+}) {
   // Hidden is decided by `Workbench`, which does not mount this at all: off
   // means off, so every instrument's poller stops with it. A width-0 box kept
   // its 1px borders — a 2px line down the right edge.
@@ -845,7 +873,7 @@ export function WidgetRail({ session }: { session: Active | null }) {
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2">
         {session ? (
-          <Instruments session={session} customising={customising} />
+          <Instruments session={session} customising={customising} onOpenProgress={onOpenProgress} />
         ) : (
           <span className="micro">no session selected</span>
         )}

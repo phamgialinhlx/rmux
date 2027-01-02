@@ -139,7 +139,7 @@ function Prompt({ entry }: { entry: TranscriptEntry }) {
   const long = text.length > 120 || text.includes("\n");
 
   return (
-    <div className="inset px-2 py-[5px]" style={{ border: "1px solid var(--border)" }}>
+    <div className="inset px-2 py-[5px]" style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="micro shrink-0" style={{ color: "var(--text-faint)" }}>
           {clockOf(entry.timestamp)}

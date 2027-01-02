@@ -74,7 +74,7 @@ export function AllSessions({
         spellCheck={false}
         placeholder="filter by title or folder"
         className="data inset shrink-0 px-2 py-[5px] text-[12px] outline-none"
-        style={{ border: "1px solid var(--border-strong)", color: "var(--text)", background: "transparent" }}
+        style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)", background: "var(--input-bg, transparent)" }}
         onChange={(e) => setFilter(e.target.value)}
       />
 

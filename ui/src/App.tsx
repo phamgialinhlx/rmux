@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { Workbench } from "./screens/Workbench";
+import { Workbench, type WorkbenchProps } from "./screens/Workbench";
 import { SshPrompt } from "./components/SshPrompt";
 import { SshKeyOffer } from "./components/SshKeyOffer";
 import { hasBackend } from "./lib/api";
@@ -16,8 +16,10 @@ import { startNotifications } from "./lib/notify";
  * rmux is a working IDE with no account at all: terminals, files and Claude are a
  * direct SSH connection from this machine to the target. The app opens straight
  * into the workbench.
+ *
+ * The props are how the new UI (`next/App.tsx`) replaces one area at a time.
  */
-export function App() {
+export function App(props: WorkbenchProps) {
   // rmux's backend face. Started here rather than lazily, because a client is
   // free to connect before the operator has touched anything — and it must find
   // the session list already mirrored rather than empty.
@@ -57,7 +59,7 @@ export function App() {
 
   return (
     <>
-      <Workbench />
+      <Workbench {...props} />
       {/* Mounted above everything: ssh can ask for a credential at any moment,
           including while working locally. */}
       {hasBackend() && <SshPrompt />}

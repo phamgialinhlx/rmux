@@ -7,7 +7,6 @@ import { convertFileSrc } from "../lib/bridge";
 
 import { api, isTauri } from "../lib/api";
 import { BackgroundPicker } from "./BackgroundPicker";
-import { loadUserCss, saveUserCss } from "../lib/user-css";
 import { gpuRendering, setGpuRendering } from "../lib/terminal-theme";
 import {
   type Theme,
@@ -25,7 +24,6 @@ import {
   themeSnapshot,
   subscribeTheme,
   resolve,
-  applyTheme,
   setActiveTheme,
   setAutoSwitch,
   saveTheme,
@@ -33,7 +31,8 @@ import {
   copyName,
   effectiveName,
   osAppearance,
-} from "../lib/theme-runtime";
+} from "../lib/themes";
+import { applyTheme } from "../lib/theme-runtime";
 import {
   UI_FONTS,
   MONO_FONTS,
@@ -50,11 +49,11 @@ import {
  * This merges what were two Settings tabs — **Palette** (the ANSI theme) and
  * **Appearance** (backdrop, glass, scale) — behind a single Apply bar (ADR-002).
  * Both were "how the app looks", split only by which backend stored them:
- * `theme.toml` via Rust for colour, `localStorage` for material. The split read
+ * theme files for colour, `localStorage` for material. The split read
  * as arbitrary, and two `sticky` footers cannot share one scroll container.
  *
  * The colour half stages a theme *selection* and *colour edits* (previewed live,
- * written to `theme.toml` on Apply). The material half stages a `draft` against
+ * written to its file on Apply). The material half stages a `draft` against
  * `saved`. One `dirty`, one Apply, one Discard commit or revert both. Three
  * things stay instant, under their own boundary: the theme library ops
  * (Duplicate/Delete), the GPU toggle, and custom CSS.
@@ -355,7 +354,7 @@ export function applyAppearance(a: Appearance = load()) {
   applyFonts(a.uiFont, a.monoFont);
 
   // Text and accent are no longer set here — the ANSI theme owns every colour now
-  // (Settings › Palette, `lib/theme-runtime.ts`). Two writers of `--text` /
+  // (Settings › Palette, `lib/themes.ts`). Two writers of `--text` /
   // `--primary` would fight, so this panel keeps only the *material* knobs (tint,
   // glass, background, scale) and leaves colour to the theme.
 
@@ -396,7 +395,7 @@ export function applyAppearance(a: Appearance = load()) {
 export function AppearancePanel() {
   // **One panel, two backends, one Apply (ADR-002).** The material half stages a
   // `draft` against `saved` (localStorage); the colour half stages a theme
-  // selection and colour edits (theme.toml, via Rust). A single `dirty` flag and
+  // selection and colour edits (`lib/themes.ts`). A single `dirty` flag and
   // a single Apply commit both. Nothing crosses from staged to saved without
   // Apply — live-applying every keystroke reads as the app changing under you,
   // worst of all on the interface-scale slider, which re-lays the whole window
@@ -423,6 +422,20 @@ export function AppearancePanel() {
 
   useEffect(() => subscribeTheme(() => setSnap(themeSnapshot())), []);
 
+  // Changed in settings.json while this is open. Take the new values, keeping
+  // only the edits not applied yet — Apply writes every field, so a stale draft
+  // would otherwise put the old ones back.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      const now = load();
+      setDraft((d) => ({ ...now, ...Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== saved[k as keyof Appearance])) }));
+      setSaved(now);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [saved]);
+
   // While a *staged* FOLLOW SYSTEM is being previewed, an OS flip must move the
   // preview too — the runtime only follows the committed setting, so without
   // this the panel would claim "system is dark" over a light preview.
@@ -433,12 +446,12 @@ export function AppearancePanel() {
     const onFlip = () => {
       setOsTick((n) => n + 1);
       if (autoDraft.on && !colourDraft) {
-        applyTheme(resolve(effectiveName(selectedName, autoDraft), snap.user));
+        applyTheme(resolve(effectiveName(selectedName, autoDraft)));
       }
     };
     mq.addEventListener("change", onFlip);
     return () => mq.removeEventListener("change", onFlip);
-  }, [autoDraft, colourDraft, selectedName, snap.user]);
+  }, [autoDraft, colourDraft, selectedName, snap.all]);
 
   useEffect(() => {
     setAutoDraft(snap.auto);
@@ -460,7 +473,7 @@ export function AppearancePanel() {
   const dirty = materialDirty || themeStaged || colourEdited || autoStaged;
 
   // What the editor shows and what previews live on the workbench.
-  const preview = colourDraft ?? resolve(selectedName, snap.user);
+  const preview = colourDraft ?? resolve(selectedName);
   const previewSlots = slots(preview);
   const editingBuiltIn = isBuiltIn(preview.name);
 
@@ -469,7 +482,7 @@ export function AppearancePanel() {
     setColourDraft(null);
     setOrigin(null);
     setSelectedName(name);
-    applyTheme(resolve(name, snap.user));
+    applyTheme(resolve(name));
   };
 
   /**
@@ -482,13 +495,13 @@ export function AppearancePanel() {
     setOrigin(null);
     // The selection is left alone — it stays the theme being edited and the
     // fallback for an engine that cannot report the appearance.
-    applyTheme(resolve(effectiveName(selectedName, next), snap.user));
+    applyTheme(resolve(effectiveName(selectedName, next)));
   };
 
   /** Fork the selected theme on first touch (a built-in becomes a copy). */
   const forkBase = (): { base: Theme; baseOrigin: string | null } => {
     if (colourDraft) return { base: colourDraft, baseOrigin: origin };
-    const sel = resolve(selectedName, snap.user);
+    const sel = resolve(selectedName);
     return {
       base: isBuiltIn(sel.name) ? { ...sel, name: copyName(sel.name) } : sel,
       baseOrigin: sel.name,
@@ -540,16 +553,16 @@ export function AppearancePanel() {
       if (colourDraft) {
         await saveTheme(colourDraft);
         // A rename of a user theme leaves the old name behind; remove it. A fork
-        // of a built-in keeps the built-in (it lives in code, not the file).
+        // of a built-in keeps the built-in.
         if (origin && origin !== colourDraft.name && !isBuiltIn(origin)) {
           await deleteTheme(origin);
         }
-        await setActiveTheme(colourDraft.name);
+        setActiveTheme(colourDraft.name);
         setSelectedName(colourDraft.name);
       } else if (themeStaged) {
-        await setActiveTheme(selectedName);
+        setActiveTheme(selectedName);
       }
-      if (autoStaged) await setAutoSwitch(autoDraft);
+      if (autoStaged) setAutoSwitch(autoDraft);
       setColourDraft(null);
       setOrigin(null);
 
@@ -575,7 +588,7 @@ export function AppearancePanel() {
     setOrigin(null);
     setSelectedName(snap.active);
     setAutoDraft(snap.auto);
-    applyTheme(resolve(effectiveName(snap.active, snap.auto), snap.user));
+    applyTheme(resolve(effectiveName(snap.active, snap.auto)));
     // Fonts previewed live, so repaint them back to the saved look too.
     applyFonts(saved.uiFont, saved.monoFont);
   };
@@ -585,7 +598,7 @@ export function AppearancePanel() {
     setBusy("Duplicating…");
     setError(null);
     try {
-      const copy = { ...resolve(selectedName, snap.user), name: copyName(selectedName) };
+      const copy = { ...resolve(selectedName), name: copyName(selectedName) };
       await saveTheme(copy); // writes the file now; leaves `active` alone
       setColourDraft(null);
       setOrigin(null);
@@ -600,7 +613,7 @@ export function AppearancePanel() {
 
   /** Instant library op: delete the previewed theme, revert preview to saved. */
   const remove = async () => {
-    const target = resolve(selectedName, snap.user).name;
+    const target = resolve(selectedName).name;
     setBusy("Deleting…");
     setError(null);
     try {
@@ -609,7 +622,7 @@ export function AppearancePanel() {
       setColourDraft(null);
       setOrigin(null);
       setSelectedName(s.active);
-      applyTheme(resolve(s.active, s.user));
+      applyTheme(resolve(s.active));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -670,11 +683,9 @@ export function AppearancePanel() {
     // because sticky clamps to the containing block's content box. Measured.
     <section className="flex max-w-[560px] flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 className="kicker">APPEARANCE</h2>
         <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-          Everything about how rmux looks: the colours it is drawn from, the typefaces, the
-          backdrop behind the window, and the interface scale. Nothing here is written until you
-          press Apply — except the two live controls at the bottom.
+          Colours, fonts, the backdrop behind the window, and the interface scale. Nothing here is
+          saved until you press Apply — except the live control at the bottom.
         </p>
       </header>
 
@@ -751,13 +762,13 @@ export function AppearancePanel() {
         <div className="flex flex-col gap-2">
           <span className="micro">ANSI · NORMAL</span>
           <div className="flex flex-wrap gap-2">
-            {ANSI_KEYS.slice(0, 8).map((k, i) => (
+            {ANSI_KEYS.slice(0, 7).map((k, i) => (
               <Well key={k} label={ANSI_LABELS[i] ?? k} value={preview[k]} onChange={(v) => edit(k, v)} />
             ))}
           </div>
           <span className="micro">ANSI · BRIGHT</span>
           <div className="flex flex-wrap gap-2">
-            {ANSI_KEYS.slice(8).map((k, i) => (
+            {ANSI_KEYS.slice(8, 15).map((k, i) => (
               <Well key={k} label={ANSI_LABELS[i] ?? k} value={preview[k]} onChange={(v) => edit(k, v)} />
             ))}
           </div>
@@ -962,26 +973,23 @@ export function AppearancePanel() {
       </button>
 
       {/*
-        The two controls that follow take effect as you type — a stylesheet you
-        cannot see take effect is one you cannot debug — while everything above
+        The control that follows takes effect at once, while everything above
         stages into the Apply bar. The boundary is labelled rather than guessed.
       */}
       <div className="flex flex-col gap-1 pt-2">
-        <span className="micro">APPLIED AS YOU TYPE</span>
+        <span className="micro">APPLIED STRAIGHT AWAY</span>
         <span className="data text-[10px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-          These two take effect immediately — no Apply. Their whole value is seeing the result
-          while you change them.
+          This takes effect immediately — no Apply. Its whole value is seeing the result while you
+          change it.
         </span>
       </div>
 
       <TerminalRendering />
 
-      <UserCss />
-
       {/*
         The Apply bar is the **last child** deliberately: `sticky bottom-0` only
         pins to the bottom of the scroll area if nothing follows it. It used to sit
-        above the two live controls, so scrolling down to them un-stuck it and it
+        above the live controls, so scrolling down to them un-stuck it and it
         drifted up the page. As the final element it stays pinned while the rest of
         the panel scrolls under it.
       */}
@@ -1102,7 +1110,7 @@ function ApplyBar({
               ? busy
               : dirty
                 ? "Colours and fonts preview live; backdrop and scale apply on Apply. Nothing is written until you press it."
-                : "Saved to theme.toml and your appearance settings — you can hand-edit theme.toml and the app repaints. Restart only helps if the terminals look off after a scale change; sessions survive it."}
+                : "Saved in ~/.rmux: each theme is a file in themes, the rest is in settings.json. Edit either and the app repaints. Restart only helps if the terminals look off after a scale change; sessions survive it."}
       </span>
     </div>
   );
@@ -1166,63 +1174,6 @@ function LiquidGlass({
         </label>
       )}
     </div>
-  );
-}
-
-/**
- * Your own stylesheet, on top of everything.
- *
- * Applied live as it is typed rather than behind a Save, because CSS is the one
- * kind of setting where the result *is* the feedback — a rule you cannot see
- * take effect is a rule you cannot debug. It is stored on every keystroke too,
- * debounced by nothing: this is a text box someone visits occasionally, not a
- * hot path.
- *
- * See `lib/user-css.ts` for why this is safe in a webview that can reach IPC,
- * and why it works at all without a Chromium extension.
- */
-function UserCss() {
-  const [css, setCss] = useState(loadUserCss);
-
-  return (
-    <section
-      className="flex flex-col gap-2"
-      style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}
-    >
-      <h2 className="kicker">CUSTOM CSS</h2>
-      <p className="data text-[11px] leading-relaxed" style={{ color: "var(--text-soft)" }}>
-        Applied last, so it wins. Everything in the design system is a CSS variable — start with{" "}
-        <span style={{ color: "var(--text)" }}>:root &#123; --text: #fff; &#125;</span> and inspect
-        the app for the rest.
-      </p>
-      <textarea
-        value={css}
-        spellCheck={false}
-        rows={8}
-        onChange={(e) => {
-          setCss(e.target.value);
-          saveUserCss(e.target.value);
-        }}
-        placeholder={":root { --app-blur: 30px; }"}
-        className="data inset w-full resize-y px-2 py-[6px] text-[11px] leading-relaxed outline-none"
-        style={{
-          border: "1px solid var(--border-strong)",
-          color: "var(--text)",
-          background: "transparent",
-          minHeight: 140,
-        }}
-      />
-      <button
-        type="button"
-        className="btn self-start"
-        onClick={() => {
-          setCss("");
-          saveUserCss("");
-        }}
-      >
-        Clear
-      </button>
-    </section>
   );
 }
 
@@ -1293,8 +1244,9 @@ function TerminalRendering() {
  * Lifted from the former PalettePanel so one Apply bar governs colour too
  * (ADR-002). Purely presentational — all state lives in AppearancePanel. */
 
-/** Short labels for the ANSI grid, in `ANSI_KEYS` order. */
-const ANSI_LABELS = ["BLK", "RED", "GRN", "YEL", "BLU", "MAG", "CYN", "WHT"];
+/** Short labels for the ANSI grid, in `ANSI_KEYS` order. No white: terminals draw
+ *  it, and its bright one, as TEXT and BOLD TEXT. */
+const ANSI_LABELS = ["BLK", "RED", "GRN", "YEL", "BLU", "MAG", "CYN"];
 
 const SPECIAL_LABELS: Record<(typeof SPECIAL_KEYS)[number], string> = {
   background: "BACKGROUND",

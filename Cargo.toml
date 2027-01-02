@@ -61,7 +61,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The theme config is a human-facing file, so TOML rather than JSON.
 toml = "0.8"
-# Watches theme.toml so an external hand-edit repaints the running app.
+# Watches ~/.rmux so an edit made in another program repaints the running app.
 notify = "6"
 prost = "0.14"
 prost-build = "0.14"

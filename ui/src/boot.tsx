@@ -1,5 +1,5 @@
 // The app proper, loaded by `main.tsx` once the web shell has seeded storage.
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 import "./styles/fonts.css";
@@ -8,19 +8,21 @@ import "./styles/layout.css";
 import { App } from "./App";
 import { Settings } from "./screens/Settings";
 import { applyAppearance } from "./components/AppearancePanel";
-import { applyUserCss } from "./lib/user-css";
-import { applyCachedThemeEarly, initTheme } from "./lib/theme-runtime";
+import { initSettingsFile } from "./lib/settings-file";
+import { startSizes } from "./lib/sizes";
+import { initUserCss, paintUserCssEarly, repaintUserCss } from "./lib/user-css";
+import { applyCachedThemeEarly } from "./lib/theme-runtime";
+import { initThemes } from "./lib/themes";
 import { bench, syncDebugLogging } from "./lib/debug-log";
 import { syncMoshAutoInstall } from "./lib/mosh-install";
 import { startServersSync } from "./lib/servers-sync";
+import { lastShownUi, uiVersion } from "./lib/ui-version";
 
 // Before the first paint: applying these in an effect would flash the defaults
 // on every launch. The theme applies its localStorage paint-cache synchronously
-// here; `initTheme` reconciles against the canonical `theme.toml` a beat later
-// and starts listening for edits from other windows and hand-edits on disk.
+// here; `initThemes` reads the theme files a beat later.
 applyAppearance();
 applyCachedThemeEarly();
-void initTheme();
 
 /*
  * Swallow every file drop the app does not explicitly handle.
@@ -39,10 +41,6 @@ void initTheme();
 for (const type of ["dragover", "drop"] as const) {
   window.addEventListener(type, (event) => event.preventDefault());
 }
-// Last, so it sits after the design system in document order — which is the
-// whole mechanism by which it overrides anything.
-applyUserCss();
-
 /*
  * One bundle, two windows.
  *
@@ -57,6 +55,18 @@ applyUserCss();
  */
 const isSettingsWindow =
   new URLSearchParams(window.location.search).get("window") === "settings";
+
+// The operator's own CSS goes last, so it overrides everything above. Never in
+// Settings: a rule that hides the app must not hide the switch that undoes it.
+if (!isSettingsWindow) {
+  startSizes();
+  paintUserCssEarly();
+}
+void initUserCss();
+// After the modules above have read their settings: this brings them in line with
+// settings.json, and keeps them there. Themes first: an older rmux's choice has to
+// be in place before the file is written.
+void initThemes().finally(() => initSettingsFile());
 
 /*
  * Pause every infinite animation while the window is hidden. The design leans on
@@ -88,8 +98,37 @@ if (!isSettingsWindow) syncMoshAutoInstall();
 // workbench owns the list; Settings would only write a stale copy of it.
 if (!isSettingsWindow) startServersSync();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {isSettingsWindow ? <Settings /> : <App />}
-  </StrictMode>,
-);
+const render = (view: ReactNode) =>
+  createRoot(document.getElementById("root")!).render(<StrictMode>{view}</StrictMode>);
+
+if (isSettingsWindow && lastShownUi() === "next") {
+  // Settings follows whichever UI is open.
+  void import("./next/Settings").then(
+    ({ NextSettings }) => {
+      document.documentElement.dataset.ui = "next";
+      render(<NextSettings />);
+    },
+    (e: unknown) => {
+      console.error("rmux: the new Settings failed to load, showing the current one", e);
+      render(<Settings />);
+    },
+  );
+} else if (isSettingsWindow) {
+  render(<Settings />);
+} else if (uiVersion() === "next") {
+  // Its own chunk, so neither its code nor its CSS loads for anyone else. If it
+  // cannot load, the current UI opens rather than a blank window.
+  void import("./next/App").then(
+    ({ NextApp }) => {
+      document.documentElement.dataset.ui = "next";
+      repaintUserCss();
+      render(<NextApp />);
+    },
+    (e: unknown) => {
+      console.error("rmux: the new UI failed to load, showing the current one", e);
+      render(<App />);
+    },
+  );
+} else {
+  render(<App />);
+}

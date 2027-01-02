@@ -92,7 +92,7 @@ export function FileSearch({
           spellCheck={false}
           placeholder="find in files"
           className="data inset min-w-0 flex-1 px-2 py-[5px] text-[12px] outline-none"
-          style={{ border: "1px solid var(--border-strong)", color: "var(--text)", background: "transparent" }}
+          style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)", background: "var(--input-bg, transparent)" }}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
@@ -197,7 +197,8 @@ function Toggle({
       className="data px-[6px] py-[2px] text-[11px]"
       style={{
         color: on ? "var(--text)" : "var(--text-faint)",
-        border: `1px solid ${on ? "var(--border-strong)" : "transparent"}`,
+        border: `var(--button-border-width, 1px) solid ${on ? "var(--button-border, var(--border-strong))" : "transparent"}`,
+        borderRadius: "var(--button-radius, 0)",
         background: on ? "var(--app-elev)" : "transparent",
       }}
     >
