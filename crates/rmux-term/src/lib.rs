@@ -19,6 +19,7 @@
 //! a reattaching view replay what it missed — so switching tabs or reloading the
 //! window does not lose the session.
 
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::Arc;
 
@@ -100,7 +101,10 @@ const RESYNC_LIMIT: usize = 4 * 1024;
 /// front of the ring.
 #[derive(Debug, Default)]
 struct Scrollback {
-    buf: Vec<u8>,
+    /// A real ring, so dropping the oldest bytes moves nothing. Once full this
+    /// happens on every chunk, and shifting 256 KiB each time was most of what
+    /// the daemon spent on a flood.
+    buf: VecDeque<u8>,
     /// Mode state as of `buf[0]` — fed exactly the bytes that left the ring.
     base: modes::ModeTracker,
     /// Every byte ever pushed: the stream offset just past the ring's last one.
@@ -111,7 +115,15 @@ struct Scrollback {
 
 impl Scrollback {
     fn push(&mut self, chunk: &[u8]) {
-        self.buf.extend_from_slice(chunk);
+        // Grown by hand to just past the cap: a ring writes over all of its
+        // capacity in turn, so doubling to 512 KiB would cost every busy session
+        // twice the memory it can use.
+        let need = self.buf.len() + chunk.len();
+        if need > self.buf.capacity() {
+            let room = (need * 2).min(SCROLLBACK_BYTES + READ_CHUNK).max(need);
+            self.buf.reserve_exact(room - self.buf.len());
+        }
+        self.buf.extend(chunk);
         self.end += chunk.len() as u64;
 
         if self.buf.len() > SCROLLBACK_BYTES {
@@ -122,10 +134,7 @@ impl Scrollback {
             // every byte dropped still passes through the tracker.
             let mut cut = self.buf.len() - SCROLLBACK_BYTES;
             let limit = (cut + RESYNC_LIMIT).min(self.buf.len());
-            if let Some(i) = self.buf[cut..limit]
-                .iter()
-                .position(|&b| b == 0x1b || b == b'\n')
-            {
+            if let Some(i) = self.buf.range(cut..limit).position(|&b| b == 0x1b || b == b'\n') {
                 cut += i + usize::from(self.buf[cut + i] == b'\n');
             } else {
                 // No boundary in reach; at least never begin inside a character.
@@ -133,15 +142,25 @@ impl Scrollback {
                     cut += 1;
                 }
             }
-            self.base.feed(&self.buf[..cut]);
+            let (head, tail) = self.buf.as_slices();
+            let split = cut.min(head.len());
+            self.base.feed(&head[..split]);
+            self.base.feed(&tail[..cut - split]);
             self.buf.drain(..cut);
         }
+    }
+
+    /// Append the ring's contents from `from` on.
+    fn copy_from(&self, from: usize, out: &mut Vec<u8>) {
+        let (head, tail) = self.buf.as_slices();
+        out.extend_from_slice(&head[from.min(head.len())..]);
+        out.extend_from_slice(&tail[from.saturating_sub(head.len())..]);
     }
 
     fn snapshot(&self) -> Bytes {
         let mut out = Vec::with_capacity(modes::MAX_PREFIX + self.buf.len());
         self.base.prefix(&mut out);
-        out.extend_from_slice(&self.buf);
+        self.copy_from(0, &mut out);
         Bytes::from(out)
     }
 
@@ -158,7 +177,9 @@ impl Scrollback {
     fn catch_up(&self, next: u64, rows: u16) -> Bytes {
         let start = self.end - self.buf.len() as u64;
         if next >= start {
-            return Bytes::copy_from_slice(&self.buf[(next - start) as usize..]);
+            let mut out = Vec::with_capacity((self.end - next) as usize);
+            self.copy_from((next - start) as usize, &mut out);
+            return Bytes::from(out);
         }
 
         let mut out = Vec::with_capacity(modes::MAX_PREFIX + 512 + self.buf.len());
@@ -187,7 +208,7 @@ impl Scrollback {
             out.resize(out.len() + usize::from(rows), b'\n');
         }
         out.extend_from_slice(b"\x1b[H\x1b[2J");
-        out.extend_from_slice(&self.buf);
+        self.copy_from(0, &mut out);
         Bytes::from(out)
     }
 }
@@ -669,6 +690,27 @@ mod tests {
     /// A fullscreen redraw: cursor home, clear, styled text — no mode changes.
     fn redraw(i: usize) -> Vec<u8> {
         format!("\x1b[H\x1b[2J\x1b[1;34mframe {i}\x1b[0m {}\r\n", "x".repeat(900)).into_bytes()
+    }
+
+    #[test]
+    fn the_ring_holds_exactly_the_end_of_the_stream() {
+        // Chunks of every awkward size, so the ring wraps at every kind of place.
+        let mut sb = Scrollback::default();
+        let mut all = Vec::new();
+        for i in 0..4_000usize {
+            let chunk: Vec<u8> = (0..(i * 37) % 1_021).map(|j| ((i * 31 + j * 7) % 251) as u8).collect();
+            sb.push(&chunk);
+            all.extend_from_slice(&chunk);
+            if i % 50 == 0 {
+                let back = all.len().min(1 + i * 3);
+                assert!(sb.catch_up((all.len() - back) as u64, 24) == all[all.len() - back..], "after chunk {i}");
+            }
+        }
+        assert!(sb.buf.capacity() <= SCROLLBACK_BYTES + READ_CHUNK, "{} allocated", sb.buf.capacity());
+        // One chunk larger than the whole ring.
+        let big = vec![b'z'; SCROLLBACK_BYTES * 2];
+        sb.push(&big);
+        assert!(sb.snapshot().ends_with(&big[..SCROLLBACK_BYTES]));
     }
 
     #[test]
