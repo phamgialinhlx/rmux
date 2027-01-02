@@ -387,13 +387,17 @@ export function rmuxFixture(extra = {}) {
   const sessionByName = (name) =>
     SESSIONS.find((s) => name === s.id || name === `claude-${s.id}` || name === `pi-${s.id}` || name === `codex-${s.id}`);
 
+  const draw = (session, args, conn) => {
+    const channel = channelOf(args.output);
+    const socket = conns.get(conn);
+    if (socket && channel != null) setTimeout(() => sendBytes(socket, channel, screen(session)), 150);
+  };
+
   const start = (args, conn) => {
     const session = sessionByName(String(args.sessionName ?? args.session ?? "")) ?? SESSIONS[0];
     const id = `fx-${session.id}`;
     handles.set(id, session);
-    const channel = channelOf(args.output);
-    const socket = conns.get(conn);
-    if (socket && channel != null) setTimeout(() => sendBytes(socket, channel, screen(session)), 150);
+    draw(session, args, conn);
     return { id };
   };
 
@@ -419,6 +423,15 @@ export function rmuxFixture(extra = {}) {
       case "pi_start":
       case "terminal_open":
         return start(args, conn);
+      // A pane that remounted: same handle, its screen again. An unknown handle
+      // fails, as it does for real, and the pane starts by name instead.
+      case "claude_attach":
+      case "terminal_attach": {
+        const session = handles.get(args.id);
+        if (!session) throw new Error(`no session ${args.id}`);
+        draw(session, args, conn);
+        return null;
+      }
       case "claude_state":
       case "codex_state": {
         const s = handles.get(args.id);
