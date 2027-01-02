@@ -1,0 +1,4 @@
+/*
+ * Styles for the new UI. Every rule goes under `:root[data-ui="next"]`, so
+ * nothing here can change the current one.
+ */

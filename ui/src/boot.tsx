@@ -1,5 +1,5 @@
 // The app proper, loaded by `main.tsx` once the web shell has seeded storage.
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
 import "./styles/fonts.css";
@@ -13,6 +13,7 @@ import { applyCachedThemeEarly, initTheme } from "./lib/theme-runtime";
 import { bench, syncDebugLogging } from "./lib/debug-log";
 import { syncMoshAutoInstall } from "./lib/mosh-install";
 import { startServersSync } from "./lib/servers-sync";
+import { uiVersion } from "./lib/ui-version";
 
 // Before the first paint: applying these in an effect would flash the defaults
 // on every launch. The theme applies its localStorage paint-cache synchronously
@@ -88,8 +89,24 @@ if (!isSettingsWindow) syncMoshAutoInstall();
 // workbench owns the list; Settings would only write a stale copy of it.
 if (!isSettingsWindow) startServersSync();
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    {isSettingsWindow ? <Settings /> : <App />}
-  </StrictMode>,
-);
+const render = (view: ReactNode) =>
+  createRoot(document.getElementById("root")!).render(<StrictMode>{view}</StrictMode>);
+
+if (isSettingsWindow) {
+  render(<Settings />);
+} else if (uiVersion() === "next") {
+  // Its own chunk, so neither its code nor its CSS loads for anyone else. If it
+  // cannot load, the current UI opens rather than a blank window.
+  void import("./next/App").then(
+    ({ NextApp }) => {
+      document.documentElement.dataset.ui = "next";
+      render(<NextApp />);
+    },
+    (e: unknown) => {
+      console.error("rmux: the new UI failed to load, showing the current one", e);
+      render(<App />);
+    },
+  );
+} else {
+  render(<App />);
+}
