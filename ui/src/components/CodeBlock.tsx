@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 
-import { highlight } from "../lib/monaco";
+/** Monaco, fetched by the first block that has a language — see `LazyPanes.tsx`. */
+const highlight = (code: string, language: string) =>
+  import("../lib/monaco").then((m) => m.highlight(code, language));
 
 /**
  * A fenced code block, coloured by the same tokenizer the editor uses.

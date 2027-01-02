@@ -29,7 +29,7 @@ import { DshSessionPane } from "./DshSessionPane";
 import { CodexSessionPane } from "./CodexSessionPane";
 import { TerminalView } from "./Terminal";
 import { HostPanel } from "./HostPanel";
-import { FilesPane } from "./FilesPane";
+import { FilesPane } from "./LazyPanes";
 import { PaneHeader } from "./PaneHeader";
 import { SessionSettings } from "./SessionSettings";
 import { BackView, GEAR_PATH, Icon, IconButton, RELOAD_PATH } from "./SessionPaneChrome";

@@ -6,8 +6,7 @@ import { VIEW_EVENT } from "../lib/shortcuts";
 import { reattachName, type SessionV3 } from "../lib/workspace-model";
 import { ClaudePanel } from "./ClaudePanel";
 import { TranscriptView } from "./TranscriptView";
-import { FilesPane } from "./FilesPane";
-import { GitPane } from "./GitPane";
+import { FilesPane, GitPane } from "./LazyPanes";
 import { TerminalView } from "./Terminal";
 import { SessionSettings } from "./SessionSettings";
 import {
