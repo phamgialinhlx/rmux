@@ -698,10 +698,9 @@ where
                         let _ = writer.write_all(&Frame::Exited { code }.encode()).await;
                         break 'follow;
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        tracing::warn!(chunks = n, "client fell behind; output dropped");
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    // Only `Closed`: a client that falls behind is caught up by
+                    // the view itself — see `rmux_term::View`.
+                    Err(_) => {
                         if out_slot.respawning.load(Ordering::SeqCst) {
                             let _ = tokio::time::timeout(
                                 std::time::Duration::from_secs(15),
@@ -1259,6 +1258,10 @@ fn summarise(sessions: &Arc<Mutex<Sessions>>) -> Vec<crate::protocol::SessionSum
     out.sort_by_key(|s| std::cmp::Reverse(s.age_seconds));
     out
 }
+
+#[cfg(test)]
+#[path = "daemon_output_tests.rs"]
+mod output_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1324,6 +1324,15 @@ and a pinned composer is what the operator asked for. Inline stays available per
     arrows. Inline Claude, pi, Codex, dsh and terminals are untouched. `replay-modes-check.ts`
     tests the decision, and `xterm-clipboard-check.ts` proves it against a real xterm: arrows
     before, SGR wheel reports after.
+  - **A view that falls behind gets the same replay, never a hole** (`rmux_term::View`). Views
+    share a bounded queue, so a slow one has to be overtaken: blocking would let a stalled phone
+    stop the shell. It used to be logged and ignored, which spliced two unrelated halves of the
+    stream together: a `?1049h` inside the hole left the viewer on the wrong screen for good.
+    Now `View::recv` catches up from the ring: exactly the missing bytes while the ring still has
+    them, otherwise CAN, mode prefix, drawing state to defaults, a dim `[rmux: fell behind …]`
+    line in the history, a clear, and the replay. All of it is ordinary `Data`, so old clients
+    need nothing. **Never `ESC c`**: it wipes the viewer's history and state we do not mirror.
+    Consumers read a `View`, not the broadcast channel, so none of them can forget.
   - **Still open:** the *screen* is not reconstructed. A replay holding a mid-stream `?1049h`
     redraws whatever the ring holds, so a reattached fullscreen pane can still come back garbled
     until Claude repaints. The rest of the orca approach (reissuing a coherent screen rather than

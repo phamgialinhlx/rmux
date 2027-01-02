@@ -189,6 +189,12 @@ impl ModeTracker {
         emit(out, &self.others, &OTHERS);
     }
 
+    /// Whether the program is on the alternate screen: the last word of whichever
+    /// of its three modes was changed last.
+    pub(crate) fn alt_screen(&self) -> bool {
+        self.alt.iter().max_by_key(|s| s.seq).is_some_and(|s| s.on)
+    }
+
     /// Whether `mode` is on, `None` if the program never touched it.
     #[cfg(test)]
     pub(crate) fn mode(&self, mode: u16) -> Option<bool> {
