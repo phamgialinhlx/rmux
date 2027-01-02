@@ -5,6 +5,7 @@
   "packageManager": "pnpm@11.9.0",
   "scripts": {
     "dev": "vite",
+    "dev:fixture": "vite --config vite.fixture.config.ts",
     "build": "tsc --noEmit && vite build && node scripts/build-askpass.mjs",
     "preview": "vite preview",
     "dev:mobile": "vite --config vite.mobile.config.ts",

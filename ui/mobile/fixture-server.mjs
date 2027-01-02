@@ -363,7 +363,8 @@ function statusEvents() {
 
 // ── the plugin ──────────────────────────────────────────────────────────────
 
-export function rmuxFixture() {
+/** `extra` answers commands this file does not — the desktop's (`fixture-desktop.mjs`). */
+export function rmuxFixture(extra = {}) {
   const conns = new Map();
   const handles = new Map(); // handle id → session
   let nextConn = 1;
@@ -394,6 +395,10 @@ export function rmuxFixture() {
     const socket = conns.get(conn);
     if (socket && channel != null) setTimeout(() => sendBytes(socket, channel, screen(session)), 150);
     return { id };
+  };
+
+  const broadcast = (event, payload) => {
+    for (const socket of conns.values()) sendText(socket, { event, payload });
   };
 
   const answer = async (cmd, args, conn) => {
@@ -506,7 +511,7 @@ export function rmuxFixture() {
       case "codex_list_all_sessions":
         return [];
       default:
-        return null;
+        return Object.hasOwn(extra, cmd) ? await extra[cmd](args, broadcast) : null;
     }
   };
 
