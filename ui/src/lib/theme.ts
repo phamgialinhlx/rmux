@@ -13,7 +13,7 @@
  * a surface ramp, two overlay greys, text/subtext, and seven named hues. herdr's
  * built-ins define every slot by hand, and rmux's built-ins copy those
  * assignments exactly (see `HERDR_*` below). A theme without `ui` — SIGNAL ROOM,
- * and every theme an older build saved to `theme.toml` — gets each slot
+ * and every theme an older build saved — gets each slot
  * *derived* from its 23 colours by `slots()`, so nothing stored before this
  * existed fails to load, and any single slot may be overridden on its own.
  *
@@ -552,9 +552,8 @@ export const DEFAULT_LIGHT_THEME = CATPPUCCIN_LATTE.name;
 /**
  * The built-ins, in switcher order — herdr's order, with SIGNAL ROOM last.
  *
- * Code-defined so a missing or corrupt `theme.toml` rebuilds them; the file only
- * holds user themes plus which one is active (see `src-tauri/src/theme.rs`,
- * whose `BUILT_IN_NAMES` must list exactly these names).
+ * Each also exists as a file people may edit (`lib/themes.ts`). These are what a
+ * missing or reset file is written from, and what fills in a missing colour.
  */
 export const BUILT_INS: readonly Theme[] = [
   CATPPUCCIN_MOCHA,
@@ -577,7 +576,7 @@ export const BUILT_INS: readonly Theme[] = [
   SIGNAL_ROOM,
 ];
 
-/** Names that cannot be edited, renamed or deleted. */
+/** Names that cannot be deleted, and that the current UI copies before an edit. */
 export const BUILT_IN_NAMES: ReadonlySet<string> = new Set(BUILT_INS.map((t) => t.name));
 
 export function isBuiltIn(name: string): boolean {

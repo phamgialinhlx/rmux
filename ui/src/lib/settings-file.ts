@@ -70,7 +70,7 @@ const stored = (key: string): string | null => {
 };
 
 /** Store it and tell this window's readers, as the browser tells every other. */
-function announce(key: string, next: string | null): void {
+export function announce(key: string, next: string | null): void {
   const previous = stored(key);
   if (previous === next) return;
   if (next === null) native!.remove.call(localStorage, key);
@@ -213,13 +213,13 @@ function apply(file: ConfigFile): void {
 }
 
 /** Save text typed by hand in Settings. Refused if the file moved on meanwhile. */
-export async function saveSettingsText(text: string, expected: string | null): Promise<void> {
-  const file = await api.configWrite(FILE, text, expected);
+export async function saveSettingsText(text: string, expected: string | null, separate = false): Promise<void> {
+  const file = await api.configWrite(FILE, text, expected, separate);
   apply(file);
   await flush();
 }
 
-export const openConfigFile = (name: "settings.json" | "rmux.css" | "theme.toml") => api.configOpen(name);
+export const openConfigFile = (name: string) => api.configOpen(name);
 
 async function refresh(): Promise<void> {
   try {

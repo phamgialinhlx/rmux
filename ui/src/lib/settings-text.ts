@@ -74,6 +74,15 @@ function written(value: unknown): string {
   return JSON.stringify(value, null, 2).replaceAll("\n", "\n  ");
 }
 
+/** The comment above a setting. */
+function explained(setting: Setting): string[] {
+  const { type } = setting;
+  const lines = [`  // ${setting.group ? `${setting.group}: ` : ""}${setting.label}. ${setting.hint}`];
+  if (type.kind === "set") lines.push(`  // Any of: ${type.options.map((o) => o.value).join(", ")}.`);
+  if (type.kind === "choice") lines.push(`  // One of: ${type.options.map((o) => JSON.stringify(o.value)).join(", ")}.`);
+  return lines;
+}
+
 /** `text` with these settings changed, and nothing else. */
 export function editSettingsText(text: string, changes: Map<string, unknown>): string {
   let out = text.trim() ? text : "{\n}\n";
@@ -86,6 +95,13 @@ export function editSettingsText(text: string, changes: Map<string, unknown>): s
       continue;
     }
     out = applyEdits(out, modify(out, [key], value, { formattingOptions: { insertSpaces: true, tabSize: 2, eol: "\n" } }));
+    // Explained like the rest, unless its comment outlived a deleted line.
+    const setting = SETTINGS.find((s) => s.key === key);
+    const added = findSetting(out, key);
+    if (!setting || !added) continue;
+    const comment = explained(setting);
+    const line = out.lastIndexOf("\n", added.start) + 1;
+    if (line > 0 && !out.includes(comment[0]!)) out = `${out.slice(0, line)}\n${comment.join("\n")}\n${out.slice(line)}`;
   }
   return out;
 }
@@ -95,15 +111,12 @@ export function newSettingsText(valueOf: (setting: Setting) => unknown): string 
   const lines = [
     "// rmux settings. This file and the Settings window always show the same values:",
     "// change either one and the other follows. Your own comments are kept.",
-    "// Colours are in theme.toml and your own styles in rmux.css, in this folder.",
+    "// Colours are in the themes folder next to this file, and your own styles in rmux.css.",
     "{",
   ];
   SETTINGS.forEach((setting, i) => {
     if (i > 0) lines.push("");
-    lines.push(`  // ${setting.group ? `${setting.group}: ` : ""}${setting.label}. ${setting.hint}`);
-    const { type } = setting;
-    if (type.kind === "set") lines.push(`  // Any of: ${type.options.map((o) => o.value).join(", ")}.`);
-    if (type.kind === "choice") lines.push(`  // One of: ${type.options.map((o) => JSON.stringify(o.value)).join(", ")}.`);
+    lines.push(...explained(setting));
     lines.push(`  ${JSON.stringify(setting.key)}: ${written(valueOf(setting))}${i < SETTINGS.length - 1 ? "," : ""}`);
   });
   return `${lines.join("\n")}\n}\n`;

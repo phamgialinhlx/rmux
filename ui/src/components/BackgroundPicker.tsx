@@ -2,6 +2,21 @@ import { useRef, useState } from "react";
 
 import { api } from "../lib/api";
 
+/** Copy a picture into rmux; answers with where it is now. */
+export async function copyPicture(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  // Chunked rather than `String.fromCharCode(...bytes)`: spreading a
+  // multi-megabyte array into arguments overflows the call stack, which
+  // shows up as a picture that works for a small icon and crashes the tab
+  // for a real wallpaper.
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return api.backgroundSet(btoa(binary));
+}
+export const PICTURE_TYPES = "image/png,image/jpeg,image/gif,image/webp,image/svg+xml";
+
 /**
  * What sits behind the app: your desktop, a colour, or a picture.
  *
@@ -52,17 +67,7 @@ export function BackgroundPicker({
     setBusy(true);
     setError(null);
     try {
-      const buffer = await file.arrayBuffer();
-      // Chunked rather than `String.fromCharCode(...bytes)`: spreading a
-      // multi-megabyte array into arguments overflows the call stack, which
-      // shows up as a picture that works for a small icon and crashes the tab
-      // for a real wallpaper.
-      const bytes = new Uint8Array(buffer);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      const path = await api.backgroundSet(btoa(binary));
+      const path = await copyPicture(file);
       onChange({ backgroundImage: path, background: "image" });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -167,7 +172,7 @@ export function BackgroundPicker({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+                accept={PICTURE_TYPES}
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];

@@ -5,13 +5,13 @@
  * mobile renderlint run and its screenshots do not change.
  *
  * Edits are kept in memory and lost when the dev server restarts, except
- * settings.json and rmux.css, which are real files in the temp folder. As in
+ * the config files, which are real files in the temp folder. As in
  * `fixture-server.mjs`: every name here is invented — this repository is public.
  */
 
-import { existsSync, mkdirSync, readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** Real files, so editing them in another program can be tried too. */
 const CONFIG = join(tmpdir(), "rmux-fixture");
@@ -20,14 +20,32 @@ const configFile = (name, external = false) => {
   const path = join(CONFIG, name);
   return { name, text: existsSync(path) ? readFileSync(path, "utf8") : null, path, external };
 };
-function watchConfig(name, broadcast) {
-  const path = join(CONFIG, name);
-  unwatchFile(path);
-  watchFile(path, { interval: 300 }, () => {
-    const now = configFile(name, true);
-    if (now.text !== seen[name]) broadcast("config-changed", now);
-    seen[name] = now.text;
-  });
+const themeFiles = () => (existsSync(join(CONFIG, "themes")) ? readdirSync(join(CONFIG, "themes")) : []).filter((f) => f.endsWith(".css") && !f.startsWith(".")).map((f) => `themes/${f}`);
+let watching;
+/** Edits made in another program, as the desktop app reports them. */
+function watchConfig(broadcast) {
+  clearInterval(watching);
+  const names = () => new Set(["settings.json", "rmux.css", ...themeFiles(), ...Object.keys(seen)]);
+  for (const name of names()) seen[name] ??= configFile(name).text;
+  watching = setInterval(() => {
+    for (const name of names()) {
+      const now = configFile(name, true);
+      if (now.text === (seen[name] ?? null)) continue;
+      keepVersion(name, seen[name]);
+      seen[name] = now.text;
+      broadcast("config-changed", now);
+    }
+  }, 300);
+  watching.unref();
+}
+/** name → [{ id, text }], newest first. In memory; the app keeps them on disk. */
+const versions = {};
+const changedAt = {};
+function keepVersion(name, text, separate = false) {
+  const before = changedAt[name] ?? 0;
+  changedAt[name] = Date.now();
+  if (!text?.trim() || versions[name]?.[0]?.text === text || (!separate && Date.now() - before < 20_000)) return;
+  (versions[name] ??= []).unshift({ id: String(Date.now()), text });
 }
 
 const REDIRECT = `/** Where to send someone after they sign in. */
@@ -71,6 +89,13 @@ const FILES = {
   "test/redirect.test.ts": 'import { expect, test } from "vitest";\nimport { safeRedirect } from "../src/auth/redirect";\n\ntest("never returns to the login page", () => {\n  expect(safeRedirect("/login")).toBe("/dashboard");\n});\n',
 };
 
+const OLD_THEME = {
+  name: "Harbour (copy)",
+  black: "#0d1b2a", red: "#e76f51", green: "#8ab17d", yellow: "#e9c46a", blue: "#5fa8d3", magenta: "#b08ea2", cyan: "#62b6cb", white: "#cad2c5",
+  brightBlack: "#5c6b7a", brightRed: "#f4a261", brightGreen: "#a7c99a", brightYellow: "#f2d78f", brightBlue: "#8cc4e4", brightMagenta: "#cbb0bf", brightCyan: "#8fd0df", brightWhite: "#f1faee",
+  background: "#0d1b2a", foreground: "#e0e6ea", boldText: "#ffffff", selection: "#2b4560", cursor: "#e9c46a", accent: "#e76f51", working: "#e9c46a",
+};
+
 const ROOTS = ["/home/dev/projects/billing-api", "/home/dev/projects/storefront", "/srv/app", "/opt/ledger"];
 
 const COMMITS = [
@@ -82,7 +107,6 @@ const COMMITS = [
 
 export function desktopAnswers() {
   const edited = new Map(); // absolute path → { text, version }
-  const themes = { active: "", userThemes: [], autoSwitch: false };
   let nextVersion = 2;
   let worktrees = 0;
 
@@ -106,11 +130,6 @@ export function desktopAnswers() {
       entry("node_modules", "dir", { ignored: true, lazy: true }),
       ...Object.entries(FILES).map(([p, text]) => entry(p, "file", { size: text.length })),
     ];
-  };
-
-  const themed = (broadcast) => {
-    broadcast("theme-changed", themes);
-    return themes;
   };
 
   /** Command → answer. A command missing here falls through to `null`. */
@@ -193,38 +212,32 @@ export function desktopAnswers() {
     ssh_config_hosts: () => [{ alias: "devbox", hostname: "devbox.example.com", user: "dev" }, { alias: "vpnbox" }],
 
     config_read: ({ name }, broadcast) => {
-      watchConfig(name, broadcast);
-      const now = configFile(name);
-      seen[name] = now.text;
-      return now;
+      watchConfig(broadcast);
+      return configFile(name);
     },
-    config_write: ({ name, text, expected }, broadcast) => {
+    config_themes: (_args, broadcast) => {
+      watchConfig(broadcast);
+      return themeFiles().map((name) => configFile(name));
+    },
+    config_write: ({ name, text, expected, separate }, broadcast) => {
       if (configFile(name).text !== expected) throw new Error("The file was changed outside rmux, so this edit was not saved.");
-      mkdirSync(CONFIG, { recursive: true });
+      keepVersion(name, expected, separate);
+      mkdirSync(dirname(join(CONFIG, name)), { recursive: true });
       writeFileSync(join(CONFIG, name), text);
       seen[name] = text;
       broadcast("config-changed", configFile(name));
       return configFile(name);
     },
-
-    theme_state: () => themes,
-    theme_set_active: ({ name }, broadcast) => {
-      themes.active = name;
-      return themed(broadcast);
+    config_remove: ({ name, expected }, broadcast) => {
+      if (!name.startsWith("themes/") || configFile(name).text !== expected) throw new Error("The file was changed outside rmux, so this edit was not saved.");
+      keepVersion(name, expected, true);
+      rmSync(join(CONFIG, name));
+      seen[name] = null;
+      broadcast("config-changed", configFile(name));
     },
-    theme_set_auto: ({ autoSwitch, lightName, darkName }, broadcast) => {
-      Object.assign(themes, { autoSwitch, lightName, darkName });
-      return themed(broadcast);
-    },
-    theme_save: ({ theme }, broadcast) => {
-      themes.userThemes = [...themes.userThemes.filter((t) => t.name !== theme.name), theme];
-      themes.active = theme.name;
-      return themed(broadcast);
-    },
-    theme_delete: ({ name }, broadcast) => {
-      themes.userThemes = themes.userThemes.filter((t) => t.name !== name);
-      if (themes.active === name) themes.active = "";
-      return themed(broadcast);
-    },
+    config_versions: ({ name }) => (versions[name] ?? []).map(({ id }) => ({ id })),
+    config_version: ({ name, id }) => versions[name].find((v) => v.id === id).text,
+    // One theme saved by an older rmux, to see it brought over.
+    theme_legacy: () => ({ active: "Harbour (copy)", userThemes: [OLD_THEME], autoSwitch: false, lightName: "Catppuccin Latte", darkName: "Catppuccin Mocha" }),
   };
 }

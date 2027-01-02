@@ -41,6 +41,11 @@ const mine = '// mine\n{\n  "editor.autosave": true, // keep this\n  "future.thi
 const edited = editSettingsText(mine, new Map<string, unknown>([["editor.autosave", false], ["sidebar.rowHeight", 30]]));
 check("an edit keeps comments and unknown settings", edited.includes("// mine") && edited.includes("// keep this") && edited.includes('"future.thing": 1'));
 check("an edit changes and adds values", readSettingsText(edited).values.get("editor.autosave") === false && readSettingsText(edited).values.get("sidebar.rowHeight") === 30);
+const without = fresh.replace(/.*\n.*"editor\.autosave".*\n/, "");
+const back = editSettingsText(without, new Map<string, unknown>([["editor.autosave", true]]));
+check("a setting that was not there comes with its comment", !without.includes("Save files automatically") && /\n\n  \/\/ Save files automatically.*\n  "editor\.autosave": true/.test(back) && readSettingsText(back).problems.length === 0);
+const bare = editSettingsText(fresh.replace(/.*"editor\.autosave".*\n/, ""), new Map<string, unknown>([["editor.autosave", true]]));
+check("and not with a second one when the comment stayed", bare.split("Save files automatically").length === 2);
 const listed = editSettingsText(fresh, new Map<string, unknown>([["instruments.shown", ["clock", "host"]], ["shortcuts", { progress: "Mod+J" }]]));
 check("a list stays on one line", listed.includes('"instruments.shown": ["clock", "host"],'));
 check("an object can be changed", same(readSettingsText(listed).values.get("shortcuts"), { progress: "Mod+J" }) && !readSettingsText(listed).broken);

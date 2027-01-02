@@ -8,7 +8,7 @@
  *
  * What is *not* here: things that are not preferences (open sessions, panel
  * widths, what has been seen), anything that grants access (the phone and web
- * sync switches, Redstone), and colours, which live in `theme.toml`.
+ * sync switches, Redstone), and colours, which live in `themes/*.css`.
  */
 import { INSTRUMENTS, INSTRUMENT_NAMES, INSTRUMENTS_ENABLED_KEY, INSTRUMENTS_KNOWN_KEY, INSTRUMENTS_ORDER_KEY } from "./instruments.ts";
 import { DEFAULTS as SHORTCUTS, normalise } from "./shortcuts.ts";
@@ -18,6 +18,8 @@ export type SettingType =
   | { kind: "switch" }
   | { kind: "number"; min: number; max: number; unit: string }
   | { kind: "choice"; options: readonly { value: unknown; label: string }[] }
+  /** `#rrggbb`. */
+  | { kind: "colour" }
   /** Any of these, in any order. */
   | { kind: "set"; options: readonly { value: string; label: string }[] }
   /** Edited by a panel of its own, or only in the file. */
@@ -91,6 +93,8 @@ const text = (expects: string, accepts: (value: string) => boolean = (v) => v.le
 });
 
 const LOOK = "rmux.appearance";
+const THEME = "rmux.theme";
+const THEME_NAME = text('a theme\'s file name, like "nord"');
 const background = field(LOOK, "background", choice(["theme", "Theme"], ["color", "Colour"], ["image", "Picture"], ["desktop", "Desktop"]), "theme");
 
 const bar = (name: string): Pick<Setting, "storage" | "get" | "set" | "fallback" | "type"> => field("rmux.bottomBar", name, SWITCH, true);
@@ -160,23 +164,27 @@ export const SETTINGS: readonly Setting[] = [
   { key: "notifications.sound", needs: "notifications.alert", page: "notifications", label: "Play a sound with the alert", hint: "Once, when the alert appears.", ...words("rmux.notify.sound", "1", "0") },
 
   // ── Appearance ──
-  { key: "appearance.uiFont", page: "theme", group: "Fonts", label: "Interface font", hint: "sfu-futura, inter, ibm-plex-sans or system-ui.", ...field(LOOK, "uiFont", text("a font name"), "sfu-futura") },
-  { key: "appearance.monoFont", page: "theme", group: "Fonts", label: "Monospace font", hint: "ibm-plex-mono, jetbrains-mono, cascadia-code, fira-code, lilex or system-mono.", ...field(LOOK, "monoFont", text("a font name"), "ibm-plex-mono") },
+  { key: "theme.followSystem", page: "theme", label: "Match the system", hint: "One theme for light and one for dark, switching with your computer.", ...field(THEME, "followSystem", SWITCH, false) },
+  { key: "theme.name", page: "theme", group: "Theme", label: "Theme", hint: 'The name of a file in the themes folder, such as "nord". Used when not matching the system.', ...field(THEME, "name", THEME_NAME, "catppuccin-mocha") },
+  { key: "theme.light", page: "theme", group: "Theme", label: "Light theme", hint: "Used when matching the system.", ...field(THEME, "light", THEME_NAME, "catppuccin-latte") },
+  { key: "theme.dark", page: "theme", group: "Theme", label: "Dark theme", hint: "Used when matching the system.", ...field(THEME, "dark", THEME_NAME, "catppuccin-mocha") },
+  { key: "appearance.uiFont", page: "theme", group: "Fonts", label: "Interface font", hint: "Labels, headings and menus.", ...field(LOOK, "uiFont", choice(["sfu-futura", "SFU Futura"], ["inter", "Inter"], ["ibm-plex-sans", "IBM Plex Sans"], ["system-ui", "System"]), "sfu-futura") },
+  { key: "appearance.monoFont", page: "theme", group: "Fonts", label: "Monospace font", hint: "Terminals, agents, the code editor and numbers.", ...field(LOOK, "monoFont", choice(["ibm-plex-mono", "IBM Plex Mono"], ["jetbrains-mono", "JetBrains Mono"], ["cascadia-code", "Cascadia Code"], ["fira-code", "Fira Code"], ["lilex", "Lilex"], ["system-mono", "System"]), "ibm-plex-mono") },
   { key: "appearance.textSize", page: "theme", group: "Fonts", label: "Text size", hint: "All interface text. Terminals keep their size.", ...field(LOOK, "fontScale", percent(80, 180), 100) },
   { key: "appearance.agentIndicators", page: "theme", group: "Sessions", label: "Session state marks", hint: "Coloured dots, or symbols that read without colour.", ...field(LOOK, "agentIndicators", choice(["dots", "Dots"], ["symbols", "Symbols"]), "dots") },
   {
-    key: "appearance.background", page: "theme", group: "Background", label: "Behind the window", hint: "A picture is chosen in Settings. Desktop shows your wallpaper through.",
+    key: "appearance.background", page: "theme", group: "Background", label: "Behind the window", hint: "Theme uses the theme's own background. Desktop shows your wallpaper through.",
     ...background,
     // The untouched default of older versions; `AppearancePanel`'s `load` reads it the same way.
     get: (raw) => (object(raw).background === "color" && String(object(raw).backgroundColor).toLowerCase() === "#0b0b0d" ? "theme" : background.get(raw)),
   },
-  { key: "appearance.backgroundColor", page: "theme", group: "Background", label: "Background colour", hint: "Used when the background is a colour.", ...field(LOOK, "backgroundColor", text('a colour like "#1e1e2e"', (v) => /^#[0-9a-f]{6}$/i.test(v)), "#0b0b0d") },
+  { key: "appearance.backgroundColor", page: "theme", group: "Background", label: "Background colour", hint: "Also shows around a picture that does not fill the window.", ...field(LOOK, "backgroundColor", { kind: "colour" }, "#0b0b0d") },
   { key: "appearance.backgroundCover", page: "theme", group: "Background", label: "Background strength", hint: "Lower lets more of the desktop through.", ...field(LOOK, "backgroundCover", percent(0, 100), 100) },
   { key: "appearance.panelOpacity", page: "theme", group: "Background", label: "Panel opacity", hint: "Lower shows more of what is behind.", ...field(LOOK, "tint", percent(0, 100), 38) },
   { key: "appearance.glass", page: "theme", group: "Glass", label: "Liquid Glass", hint: "macOS 26 or later, with the desktop background.", ...field(LOOK, "glass", SWITCH, false) },
   { key: "appearance.glassClear", page: "theme", group: "Glass", label: "Clear glass", hint: "More wallpaper, less contrast.", ...field(LOOK, "glassClear", SWITCH, false) },
   { key: "appearance.glassOverlay", page: "theme", group: "Glass", label: "Colour over glass", hint: "Raise it if text is hard to read.", ...field(LOOK, "overlay", percent(0, 50), 14) },
-  { key: "terminal.gpuRendering", page: "theme", group: "Terminal", label: "Draw terminals on the GPU", hint: "Faster scrolling. Turn off if text shows black boxes.", ...words("rmux.terminal.gpu", "1", "0") },
+  { key: "terminal.gpuRendering", page: "theme", group: "Terminal", label: "Draw terminals on the GPU", hint: "Faster scrolling. Turn off if text shows black boxes. Applies the next time rmux starts.", ...words("rmux.terminal.gpu", "1", "0") },
 
   // ── Connections ──
   { key: "connections.transport", page: "connections", label: "Default connection", hint: "Low latency (mosh) shows keystrokes at once but keeps a screen, not a history. Hosts without mosh use SSH. Applies to the next session you start.", storage: "rmux.transport.default", type: choice(["mosh", "Low latency"], ["ssh", "SSH"]), fallback: "mosh", get: (raw) => (raw === "ssh" ? "ssh" : "mosh"), set: (_raw, value) => String(value) },
@@ -212,6 +220,8 @@ export function accepts(type: SettingType, value: unknown): boolean {
       return typeof value === "boolean";
     case "number":
       return typeof value === "number" && value >= type.min && value <= type.max;
+    case "colour":
+      return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
     case "choice":
       return type.options.some((o) => o.value === value);
     case "set":
@@ -228,6 +238,8 @@ export function expects(type: SettingType): string {
       return "true or false";
     case "number":
       return `a number from ${type.min} to ${type.max}`;
+    case "colour":
+      return 'a colour like "#1e1e2e"';
     case "choice":
       return `one of ${type.options.map((o) => JSON.stringify(o.value)).join(", ")}`;
     case "set":

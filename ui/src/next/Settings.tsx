@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { AppearancePanel } from "../components/AppearancePanel";
 import { ClaudeAccountPanel } from "../components/ClaudeAccountPanel";
 import { CommandLinePanel } from "../components/CommandLinePanel";
 import { DiagnosticsPanel } from "../components/DiagnosticsPanel";
@@ -12,11 +11,14 @@ import { TITLE_BAR_HEIGHT, TitleBar } from "../components/TitleBar";
 import { UpdatesPanel } from "../components/UpdateStrip";
 import { isTauri } from "../lib/api";
 import { invoke } from "../lib/bridge";
-import { openConfigFile, saveSettingsText, setSetting, useSetting, useSettingsFile } from "../lib/settings-file";
+import { setSetting, useSetting, useSettingsFile } from "../lib/settings-file";
 import { SETTINGS, type Setting, type SettingPage } from "../lib/settings-registry";
-import { findSetting, readSettingsText } from "../lib/settings-text";
 import { SIDEBAR_SIZES } from "../lib/sizes";
-import { rootVariables, useCssDraft, useUserCss } from "../lib/user-css";
+import { fileOf } from "../lib/theme-file";
+import { useThemes } from "../lib/themes";
+import { rootVariables, useUserCss } from "../lib/user-css";
+import { CssFile, JsonFile } from "./ConfigFiles";
+import { Swatch, ThemePage, useApplies } from "./ThemePage";
 import "./next.css";
 
 type PageId = SettingPage | "claude" | "models" | "redstone" | "cli";
@@ -47,7 +49,7 @@ const GROUPS: { label: string; pages: Page[] }[] = [
   {
     label: "Appearance",
     pages: [
-      { id: "theme", label: "Theme", about: "Colours, fonts and background. Saved when you press Apply.", words: "palette light dark wallpaper", css: true, panel: () => <AppearancePanel /> },
+      { id: "theme", label: "Theme", about: "Colours, fonts and background. Changes show in the main window at once.", words: "palette colours light dark wallpaper", css: true },
       { id: "sidebar", label: "Sidebar", about: "Sizes and spacing. Changes show in the main window at once.", css: true },
     ],
   },
@@ -82,7 +84,7 @@ export function NextSettings() {
   const [page, setPage] = useState<PageId>("general");
   const [query, setQuery] = useState("");
   /** A file shown in place of the page; `settings.json` at this setting if named. */
-  const [view, setView] = useState<{ file: "json"; at?: string } | { file: "css" } | null>(null);
+  const [view, setView] = useState<{ file: "json"; at?: string } | { file: "css"; name: string } | null>(null);
   const json = view?.file === "json" ? view : null;
   const search = useRef<HTMLInputElement>(null);
   const file = useSettingsFile();
@@ -107,11 +109,13 @@ export function NextSettings() {
     setView(null);
   };
   /** Over the page it was opened from, or Theme when it was found by search. */
-  const showCss = () => {
+  const showCss = (name: string) => {
     if (needle) setPage("theme");
     setQuery("");
-    setView({ file: "css" });
+    setView({ file: "css", name });
   };
+  const { entries, shown } = useThemes();
+  const theme = entries.find((e) => e.id === shown)!;
   const showInFile = file.path ? (key: string) => setView({ file: "json", at: key }) : undefined;
 
   return (
@@ -153,12 +157,10 @@ export function NextSettings() {
           )}
         </nav>
 
-        {/* The theme panel's Apply bar sticks to the bottom edge, so that page
-            has no padding under it; see `screens/Settings.tsx`. */}
-        <main className="st-main" data-flush={!view && !needle && page === "theme"}>
+        <main className="st-main">
           {json && <JsonFile at={json.at} />}
-          {view?.file === "css" && <CssFile onDone={() => setView(null)} />}
-          {/* Hidden, not unmounted: Theme holds changes that have not been applied. */}
+          {view?.file === "css" && <CssFile name={view.name} theme={theme} onName={(name) => setView({ file: "css", name })} onDone={() => setView(null)} />}
+          {/* Hidden, not unmounted: a page may hold a half-filled form. */}
           <div className="st-view" hidden={view !== null}>
             {(file.broken || file.error) && (
               <div className="st-banner" role="alert">
@@ -172,12 +174,14 @@ export function NextSettings() {
               </div>
             )}
             {needle ? (
-              <Results needle={needle} onPage={go} onCss={showCss} showInFile={showInFile} />
+              <Results needle={needle} onPage={go} onCss={() => showCss("rmux.css")} showInFile={showInFile} />
             ) : (
               <ErrorBoundary key={page} label={current.label}>
-                <PageHeader page={current} onCss={showCss} />
-                {current.panel ? (
-                  <div className="st-panel" data-page={page} key={page === "theme" ? page : file.revision}>
+                <PageHeader page={current} onCss={() => showCss(page === "theme" ? fileOf(theme.id) : "rmux.css")} />
+                {page === "theme" ? (
+                  <ThemePage rows={(settings) => <Rows settings={settings} showInFile={showInFile} />} onFile={() => showCss(fileOf(theme.id))} />
+                ) : current.panel ? (
+                  <div className="st-panel" key={file.revision}>
                     {current.panel()}
                   </div>
                 ) : (
@@ -200,29 +204,12 @@ function PageHeader({ page, onCss }: { page: Page; onCss: () => void }) {
         <h1>{page.label}</h1>
         <p>{page.about}</p>
       </div>
-      <div className="st-actions">
-        {page.id === "theme" && <OpenFile name="theme.toml" />}
-        {page.css && (
-          <button type="button" className="st-button" onClick={onCss}>
-            Edit CSS
-          </button>
-        )}
-      </div>
+      {page.css && (
+        <button type="button" className="st-button" onClick={onCss}>
+          Edit CSS
+        </button>
+      )}
     </header>
-  );
-}
-
-/** Absent in a browser, where there is no editor to open. */
-function OpenFile({ name }: { name: "settings.json" | "rmux.css" | "theme.toml" }) {
-  const [error, setError] = useState<string | null>(null);
-  if (!isTauri()) return null;
-  return (
-    <div className="st-open">
-      <button type="button" className="st-button" onClick={() => void openConfigFile(name).then(() => setError(null), (e: unknown) => setError(e instanceof Error ? e.message : String(e)))}>
-        Open {name} in editor
-      </button>
-      {error && <span role="alert">{error}</span>}
-    </div>
   );
 }
 
@@ -233,9 +220,10 @@ function Results({ needle, onPage, onCss, showInFile }: { needle: string; onPage
     ...PAGES.filter((p) => has(p.label, p.about, p.words)).map((p) => ({ label: p.label, about: p.about, open: () => onPage(p.id) })),
     ...(has("rmux.css your own css styles stylesheet variables") ? [{ label: "rmux.css", about: "Your own styles, on top of everything else.", open: onCss }] : []),
   ];
+  const applies = useApplies();
   const found = PAGES.map((p) => ({
     page: p,
-    settings: SETTINGS.filter((s) => s.page === p.id && (hasControl(s) || showInFile) && has(p.label, s.group, s.label, s.hint, s.key)),
+    settings: SETTINGS.filter((s) => s.page === p.id && applies(s) && (hasControl(s) || showInFile) && has(p.label, s.group, s.label, s.hint, s.key)),
   })).filter((r) => r.settings.length > 0);
 
   if (links.length === 0 && found.length === 0) return <p className="st-empty">Nothing matches “{needle}”.</p>;
@@ -261,7 +249,9 @@ function Results({ needle, onPage, onCss, showInFile }: { needle: string; onPage
   );
 }
 
-function Rows({ settings, showInFile, flat }: { settings: readonly Setting[]; showInFile?: (key: string) => void; flat?: boolean }) {
+function Rows({ settings: all, showInFile, flat }: { settings: readonly Setting[]; showInFile?: (key: string) => void; flat?: boolean }) {
+  const applies = useApplies();
+  const settings = all.filter(applies);
   const css = useUserCss();
   const inCss = useMemo(() => rootVariables(css.css), [css.css]);
   return (
@@ -375,6 +365,8 @@ function Control({ id, setting, value, onChange, onFile }: { id: string; setting
           ))}
         </select>
       );
+    case "colour":
+      return <Swatch id={id} describedBy={hint} value={value as string} onChange={onChange} />;
     case "set":
       return null; // under the hint, where there is room
     case "other":
@@ -384,128 +376,6 @@ function Control({ id, setting, value, onChange, onFile }: { id: string; setting
         </button>
       ) : null;
   }
-}
-
-/** The file itself. Saved on request, since half-typed JSON is not valid JSON. */
-function JsonFile({ at }: { at?: string }) {
-  const file = useSettingsFile();
-  const box = useRef<HTMLTextAreaElement>(null);
-  /** What is typed here, and the file it was typed over. `null` follows the file. */
-  const [draft, setDraft] = useState<{ text: string; over: string | null } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const text = draft?.text ?? file.text ?? "";
-  const problems = useMemo(() => (draft ? readSettingsText(draft.text).problems : file.problems), [draft, file.problems]);
-  const dirty = draft !== null && draft.text !== file.text;
-
-  useEffect(() => {
-    const area = box.current;
-    const found = at && area ? findSetting(area.value, at) : null;
-    if (!area || !found) return;
-    area.focus();
-    area.setSelectionRange(found.start, found.end);
-    const line = area.value.slice(0, found.start).split("\n").length;
-    area.scrollTop = Math.max(0, (line - 6) * parseFloat(getComputedStyle(area).lineHeight));
-  }, [at]);
-
-  const save = async () => {
-    if (!draft || !dirty) return;
-    try {
-      await saveSettingsText(draft.text, draft.over);
-      setDraft(null);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
-  const drop = () => {
-    setDraft(null);
-    setError(null);
-  };
-
-  return (
-    <div className="st-json">
-      <header className="st-header">
-        <div>
-          <h1>settings.json</h1>
-          <p className="st-path">{file.path}</p>
-        </div>
-        <div className="st-actions">
-          <OpenFile name="settings.json" />
-          {dirty && (
-            <button type="button" className="st-button" onClick={drop}>
-              Discard
-            </button>
-          )}
-          <button type="button" className="st-button st-primary" disabled={!dirty} onClick={() => void save()}>
-            Save
-          </button>
-        </div>
-      </header>
-      <textarea
-        ref={box}
-        aria-label="settings.json"
-        spellCheck={false}
-        value={text}
-        onChange={(e) => setDraft({ text: e.target.value, over: draft ? draft.over : file.text })}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-            e.preventDefault();
-            void save();
-          }
-        }}
-      />
-      {(error || file.error || problems.length > 0) && (
-        <ul className="st-problems" role="alert">
-          {(error ?? file.error) && <li>{error ?? file.error}</li>}
-          {problems.map((p) => (
-            <li key={`${p.line}${p.message}`}>
-              Line {p.line}: {p.message}.
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/** `rmux.css`. Saved as it is typed, so the main window previews every change. */
-function CssFile({ onDone }: { onDone: () => void }) {
-  const file = useUserCss();
-  const { text, error, edit, showFile } = useCssDraft();
-  const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => box.current?.focus(), []);
-
-  return (
-    <div className="st-json">
-      <header className="st-header">
-        <div>
-          <h1>rmux.css</h1>
-          <p className="st-path">{file.path ?? "Kept in this browser."}</p>
-          <p>Saved and applied to the main window as you type.</p>
-        </div>
-        <div className="st-actions">
-          {file.path && <OpenFile name="rmux.css" />}
-          <button type="button" className="st-button st-primary" onClick={onDone}>
-            Done
-          </button>
-        </div>
-      </header>
-      {!file.error && file.ready && <textarea ref={box} aria-label="rmux.css" spellCheck={false} value={text} onChange={(e) => edit(e.target.value)} />}
-      {(file.error || error) && (
-        <div className="st-problems" role="alert">
-          {file.error && <p>{file.error}. Fix the file, then come back to this window.</p>}
-          {error && (
-            <p>
-              {error}{" "}
-              <button type="button" className="st-button" onClick={showFile}>
-                Show the file
-              </button>
-            </p>
-          )}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function TestNotification() {

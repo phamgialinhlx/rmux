@@ -22,10 +22,13 @@
  * **It is not applied to the Settings window.** One rule can hide the whole app,
  * and the way back has to stay visible.
  */
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
 import { api, type ConfigFile } from "./api";
 import { listen } from "./bridge";
+import { parseHex } from "./theme";
+import { TERMINAL_COLOURS } from "./theme-file";
+import { overrideTerminalColours } from "./theme-runtime";
 
 const CACHE_KEY = "rmux.userCss";
 /** Set once the file has been read: from then on no file means no CSS. Before
@@ -111,6 +114,7 @@ function paint(css: string): void {
   let element = document.getElementById(ELEMENT_ID) as HTMLStyleElement | null;
   if (!css.trim()) {
     element?.remove();
+    overrideTerminalColours({});
     return;
   }
   if (!element) {
@@ -121,11 +125,17 @@ function paint(css: string): void {
   element.textContent = css;
   // Last in the document again: the new UI's stylesheet arrives after startup.
   if (element !== document.head.lastElementChild) document.head.appendChild(element);
+  const terminal: Record<string, string> = {};
   if (element.sheet) {
     rootRules(element.sheet.cssRules, (style) => {
       for (const name of customProperties(style)) style.setProperty(name, style.getPropertyValue(name), "important");
+      for (const { variable } of TERMINAL_COLOURS) {
+        const value = style.getPropertyValue(variable).trim();
+        if (value.startsWith("#") && parseHex(value)) terminal[variable] = value;
+      }
     });
   }
+  overrideTerminalColours(terminal);
 }
 
 /** The variables this CSS sets on the root, so Settings can say which of its own
@@ -202,60 +212,11 @@ export async function initUserCss(): Promise<void> {
  * Save, refusing when the file no longer holds `expected`, so typing in Settings
  * can never erase an edit made in another program.
  */
-export async function saveUserCss(css: string, expected: string | null): Promise<void> {
+export async function saveUserCss(css: string, expected: string | null, separate = false): Promise<void> {
   if (state.path !== null) {
-    ingest(await api.configWrite(FILE, css, expected));
+    ingest(await api.configWrite(FILE, css, expected, separate));
     return;
   }
   if (!put(CACHE_KEY, css)) throw new Error("Could not save. Storage is full.");
   update({ css });
-}
-
-/**
- * The text in a CSS editor. Saved on every keystroke, one write at a time and
- * always the newest text; after a refused save it is kept until `showFile`.
- */
-export function useCssDraft(): { text: string; error: string | null; edit: (text: string) => void; showFile: () => void } {
-  const file = useUserCss();
-  /** What is in the box while it differs from the file; `null` follows the file. */
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  /** The file's contents the draft started from, and the newest text to save. */
-  const base = useRef<string | null>(null);
-  const latest = useRef<string | null>(null);
-  const saving = useRef(false);
-
-  const save = async (text: string) => {
-    if (latest.current === null) base.current = file.css;
-    latest.current = text;
-    setDraft(text);
-    if (saving.current) return;
-    saving.current = true;
-    try {
-      let written: string | null = null;
-      while (latest.current !== null && latest.current !== written) {
-        written = latest.current;
-        await saveUserCss(written, base.current);
-        base.current = written;
-      }
-      latest.current = null;
-      setDraft(null);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      saving.current = false;
-    }
-  };
-
-  return {
-    text: draft ?? file.css ?? "",
-    error,
-    edit: (text) => void save(text),
-    showFile: () => {
-      latest.current = null;
-      setDraft(null);
-      setError(null);
-    },
-  };
 }

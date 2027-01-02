@@ -11,7 +11,8 @@ import { applyAppearance } from "./components/AppearancePanel";
 import { initSettingsFile } from "./lib/settings-file";
 import { startSizes } from "./lib/sizes";
 import { initUserCss, paintUserCssEarly, repaintUserCss } from "./lib/user-css";
-import { applyCachedThemeEarly, initTheme } from "./lib/theme-runtime";
+import { applyCachedThemeEarly } from "./lib/theme-runtime";
+import { initThemes } from "./lib/themes";
 import { bench, syncDebugLogging } from "./lib/debug-log";
 import { syncMoshAutoInstall } from "./lib/mosh-install";
 import { startServersSync } from "./lib/servers-sync";
@@ -19,11 +20,9 @@ import { lastShownUi, uiVersion } from "./lib/ui-version";
 
 // Before the first paint: applying these in an effect would flash the defaults
 // on every launch. The theme applies its localStorage paint-cache synchronously
-// here; `initTheme` reconciles against the canonical `theme.toml` a beat later
-// and starts listening for edits from other windows and hand-edits on disk.
+// here; `initThemes` reads the theme files a beat later.
 applyAppearance();
 applyCachedThemeEarly();
-void initTheme();
 
 /*
  * Swallow every file drop the app does not explicitly handle.
@@ -65,8 +64,9 @@ if (!isSettingsWindow) {
 }
 void initUserCss();
 // After the modules above have read their settings: this brings them in line with
-// settings.json, and keeps them there.
-void initSettingsFile();
+// settings.json, and keeps them there. Themes first: an older rmux's choice has to
+// be in place before the file is written.
+void initThemes().finally(() => initSettingsFile());
 
 /*
  * Pause every infinite animation while the window is hidden. The design leans on

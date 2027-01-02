@@ -4,11 +4,11 @@ Your preferences live in files in `~/.rmux`. The files always exist, and the Set
 
 | File | What is in it | In Settings |
 |---|---|---|
-| `settings.json` | Every preference, with a comment explaining each | Everywhere |
-| `theme.toml` | The chosen theme and your own colours | Theme |
-| `rmux.css` | Your own styles, which win over everything else | **Edit CSS**, at the top of Theme and Sidebar |
+| `settings.json` | Every preference, with a comment explaining each, and which theme is on | Everywhere |
+| `themes/*.css` | One file per theme, with every colour in it | **Edit CSS**, at the top of Theme |
+| `rmux.css` | Your own styles, which win over every theme | **Edit CSS**, at the top of Theme and Sidebar |
 
-Saving a file applies it at once. In rmux-web there are no files, and settings are kept in the browser.
+Saving a file applies it at once. rmux keeps the last 30 versions of each; **Undo to…** above a file in Settings brings one back. They are in `~/.rmux/history`. In rmux-web there are no files, and settings are kept in the browser.
 
 ## settings.json
 
@@ -16,6 +16,19 @@ Saving a file applies it at once. In rmux-web there are no files, and settings a
 - Delete a line to go back to the default. rmux then lists it again with the default value.
 - If there is a mistake, rmux keeps your current settings, does not touch the file, and Settings shows the line.
 - Accounts, model profiles, passwords and tokens are never stored here, so the file is safe to share.
+
+## Themes
+
+Each theme is a file in `~/.rmux/themes`, the ones that come with rmux included. The file's name is the theme's name: `my-theme.css` is shown as "My Theme".
+
+- **Make one:** copy a file under a new name, or choose **Duplicate** in Settings.
+- **Share one:** send the file. Put a file you were sent in the folder and it appears in the list.
+- **Go back:** choose **Reset** on a theme that comes with rmux, or delete its file and rmux writes the original again.
+- rmux updates a theme that comes with it only if you have not changed the file.
+- Colours are written as `#rrggbb`. With a mistake, that one colour stays as it was and Settings shows the line.
+- A theme holds only colours, `color-scheme` (`light` or `dark`) and `--radius`. Anything else goes in `rmux.css`.
+
+Themes saved by an older rmux are brought over from `theme.toml` the first time you start this version. That file is left as it was and is no longer used.
 
 ## rmux.css
 
@@ -59,6 +72,6 @@ Set by the theme. Setting one here overrides every theme.
 
 ### Limits
 
-- Text inside terminals and the code editor takes its colours from the theme, not from CSS.
+- In terminals and the code editor, only the `--terminal-…` variables listed in a theme file work, and only as `#rrggbb`.
 - Files and fonts from the internet are blocked. Use fonts installed on your machine.
 - Variables are kept stable; class names are not, so prefer variables.

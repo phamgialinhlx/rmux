@@ -1,4 +1,5 @@
-import { useCssDraft, useUserCss } from "../lib/user-css";
+import { useTextDraft } from "../lib/text-draft";
+import { saveUserCss, useUserCss } from "../lib/user-css";
 
 const Problem = ({ children }: { children: string }) => (
   <p className="data text-[11px] leading-relaxed" role="alert" style={{ color: "rgb(var(--primary))" }}>
@@ -9,7 +10,7 @@ const Problem = ({ children }: { children: string }) => (
 /** The operator's own stylesheet, `rmux.css`. */
 export function CssPanel() {
   const file = useUserCss();
-  const { text, error, edit, showFile } = useCssDraft();
+  const { text, error, edit, showFile } = useTextDraft(file.css, saveUserCss);
 
   return (
     <section className="flex max-w-[560px] flex-col gap-2">

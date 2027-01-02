@@ -24,7 +24,6 @@ import {
   themeSnapshot,
   subscribeTheme,
   resolve,
-  applyTheme,
   setActiveTheme,
   setAutoSwitch,
   saveTheme,
@@ -32,7 +31,8 @@ import {
   copyName,
   effectiveName,
   osAppearance,
-} from "../lib/theme-runtime";
+} from "../lib/themes";
+import { applyTheme } from "../lib/theme-runtime";
 import {
   UI_FONTS,
   MONO_FONTS,
@@ -49,11 +49,11 @@ import {
  * This merges what were two Settings tabs — **Palette** (the ANSI theme) and
  * **Appearance** (backdrop, glass, scale) — behind a single Apply bar (ADR-002).
  * Both were "how the app looks", split only by which backend stored them:
- * `theme.toml` via Rust for colour, `localStorage` for material. The split read
+ * theme files for colour, `localStorage` for material. The split read
  * as arbitrary, and two `sticky` footers cannot share one scroll container.
  *
  * The colour half stages a theme *selection* and *colour edits* (previewed live,
- * written to `theme.toml` on Apply). The material half stages a `draft` against
+ * written to its file on Apply). The material half stages a `draft` against
  * `saved`. One `dirty`, one Apply, one Discard commit or revert both. Three
  * things stay instant, under their own boundary: the theme library ops
  * (Duplicate/Delete), the GPU toggle, and custom CSS.
@@ -354,7 +354,7 @@ export function applyAppearance(a: Appearance = load()) {
   applyFonts(a.uiFont, a.monoFont);
 
   // Text and accent are no longer set here — the ANSI theme owns every colour now
-  // (Settings › Palette, `lib/theme-runtime.ts`). Two writers of `--text` /
+  // (Settings › Palette, `lib/themes.ts`). Two writers of `--text` /
   // `--primary` would fight, so this panel keeps only the *material* knobs (tint,
   // glass, background, scale) and leaves colour to the theme.
 
@@ -395,7 +395,7 @@ export function applyAppearance(a: Appearance = load()) {
 export function AppearancePanel() {
   // **One panel, two backends, one Apply (ADR-002).** The material half stages a
   // `draft` against `saved` (localStorage); the colour half stages a theme
-  // selection and colour edits (theme.toml, via Rust). A single `dirty` flag and
+  // selection and colour edits (`lib/themes.ts`). A single `dirty` flag and
   // a single Apply commit both. Nothing crosses from staged to saved without
   // Apply — live-applying every keystroke reads as the app changing under you,
   // worst of all on the interface-scale slider, which re-lays the whole window
@@ -446,12 +446,12 @@ export function AppearancePanel() {
     const onFlip = () => {
       setOsTick((n) => n + 1);
       if (autoDraft.on && !colourDraft) {
-        applyTheme(resolve(effectiveName(selectedName, autoDraft), snap.user));
+        applyTheme(resolve(effectiveName(selectedName, autoDraft)));
       }
     };
     mq.addEventListener("change", onFlip);
     return () => mq.removeEventListener("change", onFlip);
-  }, [autoDraft, colourDraft, selectedName, snap.user]);
+  }, [autoDraft, colourDraft, selectedName, snap.all]);
 
   useEffect(() => {
     setAutoDraft(snap.auto);
@@ -473,7 +473,7 @@ export function AppearancePanel() {
   const dirty = materialDirty || themeStaged || colourEdited || autoStaged;
 
   // What the editor shows and what previews live on the workbench.
-  const preview = colourDraft ?? resolve(selectedName, snap.user);
+  const preview = colourDraft ?? resolve(selectedName);
   const previewSlots = slots(preview);
   const editingBuiltIn = isBuiltIn(preview.name);
 
@@ -482,7 +482,7 @@ export function AppearancePanel() {
     setColourDraft(null);
     setOrigin(null);
     setSelectedName(name);
-    applyTheme(resolve(name, snap.user));
+    applyTheme(resolve(name));
   };
 
   /**
@@ -495,13 +495,13 @@ export function AppearancePanel() {
     setOrigin(null);
     // The selection is left alone — it stays the theme being edited and the
     // fallback for an engine that cannot report the appearance.
-    applyTheme(resolve(effectiveName(selectedName, next), snap.user));
+    applyTheme(resolve(effectiveName(selectedName, next)));
   };
 
   /** Fork the selected theme on first touch (a built-in becomes a copy). */
   const forkBase = (): { base: Theme; baseOrigin: string | null } => {
     if (colourDraft) return { base: colourDraft, baseOrigin: origin };
-    const sel = resolve(selectedName, snap.user);
+    const sel = resolve(selectedName);
     return {
       base: isBuiltIn(sel.name) ? { ...sel, name: copyName(sel.name) } : sel,
       baseOrigin: sel.name,
@@ -553,16 +553,16 @@ export function AppearancePanel() {
       if (colourDraft) {
         await saveTheme(colourDraft);
         // A rename of a user theme leaves the old name behind; remove it. A fork
-        // of a built-in keeps the built-in (it lives in code, not the file).
+        // of a built-in keeps the built-in.
         if (origin && origin !== colourDraft.name && !isBuiltIn(origin)) {
           await deleteTheme(origin);
         }
-        await setActiveTheme(colourDraft.name);
+        setActiveTheme(colourDraft.name);
         setSelectedName(colourDraft.name);
       } else if (themeStaged) {
-        await setActiveTheme(selectedName);
+        setActiveTheme(selectedName);
       }
-      if (autoStaged) await setAutoSwitch(autoDraft);
+      if (autoStaged) setAutoSwitch(autoDraft);
       setColourDraft(null);
       setOrigin(null);
 
@@ -588,7 +588,7 @@ export function AppearancePanel() {
     setOrigin(null);
     setSelectedName(snap.active);
     setAutoDraft(snap.auto);
-    applyTheme(resolve(effectiveName(snap.active, snap.auto), snap.user));
+    applyTheme(resolve(effectiveName(snap.active, snap.auto)));
     // Fonts previewed live, so repaint them back to the saved look too.
     applyFonts(saved.uiFont, saved.monoFont);
   };
@@ -598,7 +598,7 @@ export function AppearancePanel() {
     setBusy("Duplicating…");
     setError(null);
     try {
-      const copy = { ...resolve(selectedName, snap.user), name: copyName(selectedName) };
+      const copy = { ...resolve(selectedName), name: copyName(selectedName) };
       await saveTheme(copy); // writes the file now; leaves `active` alone
       setColourDraft(null);
       setOrigin(null);
@@ -613,7 +613,7 @@ export function AppearancePanel() {
 
   /** Instant library op: delete the previewed theme, revert preview to saved. */
   const remove = async () => {
-    const target = resolve(selectedName, snap.user).name;
+    const target = resolve(selectedName).name;
     setBusy("Deleting…");
     setError(null);
     try {
@@ -622,7 +622,7 @@ export function AppearancePanel() {
       setColourDraft(null);
       setOrigin(null);
       setSelectedName(s.active);
-      applyTheme(resolve(s.active, s.user));
+      applyTheme(resolve(s.active));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1110,7 +1110,7 @@ function ApplyBar({
               ? busy
               : dirty
                 ? "Colours and fonts preview live; backdrop and scale apply on Apply. Nothing is written until you press it."
-                : "Saved to theme.toml and your appearance settings — you can hand-edit theme.toml and the app repaints. Restart only helps if the terminals look off after a scale change; sessions survive it."}
+                : "Saved in ~/.rmux: each theme is a file in themes, the rest is in settings.json. Edit either and the app repaints. Restart only helps if the terminals look off after a scale change; sessions survive it."}
       </span>
     </div>
   );
