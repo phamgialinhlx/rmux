@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ctx::Ctx;
 use crate::host::Sink;
+use crate::output_batch::OutputBatcher;
 use crate::registry::{Call, Registry, Web};
 
 /// Live terminals and the targets they run on.
@@ -456,17 +457,19 @@ fn stream_to_channel(terminal: Arc<Terminal>, output: Arc<dyn Sink>, lifecycle: 
     }
 
     tokio::spawn(async move {
+        let batch = OutputBatcher::new(output);
         loop {
             match receiver.recv().await {
                 Ok(TerminalEvent::Output(chunk)) => {
                     // A send failure means the webview went away (reload, window
                     // closed). Stop forwarding, but leave the PTY running — the
                     // session outlives its view by design.
-                    if output.send_bytes(chunk.to_vec()).is_err() {
+                    if batch.push(&chunk).is_err() {
                         break;
                     }
                 }
                 Ok(TerminalEvent::Exited { code }) => {
+                    batch.finish().await;
                     let _ = send_lifecycle(lifecycle.as_ref(), &Lifecycle::Exited { code });
                     break;
                 }

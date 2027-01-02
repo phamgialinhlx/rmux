@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::claude_status::ClaudeStatusStore;
 use crate::ctx::Ctx;
 use crate::host::Sink;
+use crate::output_batch::OutputBatcher;
 use crate::registry::{Call, Registry, Web};
 use crate::terminal::TargetRef;
 
@@ -558,10 +559,11 @@ pub(crate) fn stream_claude(session: Arc<ClaudeSession>, output: Arc<dyn Sink>) 
         let _ = output.send_bytes(backlog.to_vec());
     }
     tokio::spawn(async move {
+        let batch = OutputBatcher::new(output);
         loop {
             match receiver.recv().await {
                 Ok(TerminalEvent::Output(chunk)) => {
-                    if output.send_bytes(chunk.to_vec()).is_err() {
+                    if batch.push(&chunk).is_err() {
                         break;
                     }
                 }
