@@ -144,8 +144,25 @@
   /* ── machine ── */
   .nx-machine {
     padding-left: 4px;
+    background: color-mix(in srgb, var(--text) 5%, transparent);
     color: var(--text-soft);
     font-size: 0.9em;
+  }
+  .nx-machine:hover,
+  .nx-machine[data-open="true"] {
+    background: color-mix(in srgb, var(--text) 10%, transparent);
+  }
+  .nx-machine .nx-name {
+    flex: 0 1 auto;
+  }
+  .nx-machine .nx-meta {
+    margin-left: auto;
+  }
+  .nx-server {
+    display: inline-flex;
+    width: 12px;
+    flex-shrink: 0;
+    justify-content: center;
   }
   section + section .nx-machine {
     border-top: 1px solid var(--border);

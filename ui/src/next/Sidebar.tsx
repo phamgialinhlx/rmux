@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import {
   CloseIcon,
   FOLD_KEY,
+  HostIcon,
   PlusIcon,
   ProfileLine,
   RAIL_DEFAULT,
@@ -64,7 +65,6 @@ function MoreIcon() {
   );
 }
 
-/** Folder and server glyphs would repeat what the indent already says; only a fold needs a mark. */
 function Chevron({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) {
   return (
     <button
@@ -569,11 +569,16 @@ function MachineRow({
         }}
         title={offline ? `${label}\nNot connected — reconnects on next use` : label}
       >
-        <Chevron open={open} label={label} onClick={onToggle} />
+        {/* The icon leads and the arrow follows the name, so a server never
+            reads as one more project: those lead with their arrow. */}
+        <span className="nx-server">
+          <HostIcon />
+        </span>
         {!open && state && <StateMark state={state} />}
         <button type="button" className="nx-name">
           {label}
         </button>
+        <Chevron open={open} label={label} onClick={onToggle} />
         {offline && <span className="nx-meta">offline</span>}
         <RowActions name={label} addTitle={`New project on ${label}`} onAdd={() => onNewProject(server.id)} onMore={setMenu} />
       </div>
