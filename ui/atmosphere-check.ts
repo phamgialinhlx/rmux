@@ -99,12 +99,19 @@ export async function run(log: (line: string) => void): Promise<boolean> {
   log(`  brightness spread across surfaces : ${spread} (max ${TOLERANCE})`);
   log(`  worst per-sample colour cast      : ${worstCast} (max ${TOLERANCE})`);
 
+  // WebKit gives a fixed element a compositing layer of its own, and then one to
+  // everything painted over it — 80 MB of window-sized surfaces for an empty
+  // window. Not visible in any pixel, so it is asserted on the rule.
+  const position = getComputedStyle(document.querySelector(".atmosphere") as Element).position;
+  const cheap = position === "absolute";
+
   const flat = spread <= TOLERANCE;
   const neutral = worstCast <= TOLERANCE;
 
   log("");
   log(flat ? "  PASS  the backdrop is flat — rails and deck sit on the same field" : "  FAIL  the backdrop darkens one part of the app more than another");
   log(neutral ? "  PASS  no surface is tinted relative to another" : "  FAIL  a surface carries a colour cast the others do not");
+  log(cheap ? "  PASS  the backdrop shares the page's own layer" : `  FAIL  the backdrop is position: ${position}, which costs a window-sized layer several times over`);
 
-  return flat && neutral;
+  return flat && neutral && cheap;
 }
