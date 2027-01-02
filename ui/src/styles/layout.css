@@ -13,7 +13,7 @@
   /* Each tile's tab bar is this tall; its active tab is placed below it. One
      number, because the bar and the panes are positioned separately (see
      `SplitTab` — tabs are flat so a project moving tile never remounts). */
-  --tile-bar-h: 22px;
+  --tile-bar-h: var(--tabbar-height, 22px);
   position: relative;
   display: flex;
   min-width: 0;
@@ -132,10 +132,10 @@
   align-items: stretch;
   gap: 6px;
   min-width: 0;
-  height: 30px;
+  height: var(--tabbar-height, 30px);
   padding: 0 6px;
   border-bottom: 1px solid var(--border);
-  background: var(--panel-bg, transparent);
+  background: var(--tabbar-bg, var(--panel-bg, transparent));
 }
 
 /* Overflow scrolls sideways rather than wrapping: a second row of tabs would
@@ -145,7 +145,7 @@
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 2px;
+  gap: var(--tab-gap, 2px);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -160,18 +160,18 @@
   flex-shrink: 0;
   align-items: center;
   gap: 5px;
-  height: 23px;
+  height: var(--tab-height, 23px);
   max-width: 240px;
-  padding: 0 11px;
+  padding: var(--tab-padding, 0 11px);
   /* Rounded square. Tied to the theme's --radius so SIGNAL ROOM (whose --radius
      is 0) keeps its square identity, while every herdr theme gets soft corners. */
-  border-radius: var(--radius, 4px);
+  border-radius: var(--tab-radius, var(--radius, 4px));
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: calc(12px * var(--font-scale, 1));
-  line-height: 23px;
+  font-size: calc(var(--tab-text-size, 12px) * var(--font-scale, 1));
+  line-height: var(--tab-height, 23px);
   white-space: nowrap;
-  color: var(--overlay1, var(--text-soft));
-  background: var(--surface0, var(--hover));
+  color: var(--tab-text, var(--overlay1, var(--text-soft)));
+  background: var(--tab-bg, var(--surface0, var(--hover)));
   cursor: default;
   user-select: none;
 }
@@ -181,8 +181,8 @@
 /* The focused tab: accent ground, dark text — herdr's one loud element. Carried
    by the ground *and* the weight of contrast, not by tone alone. */
 .tab[data-active="true"] {
-  color: var(--accent-text, var(--app-bg, #11111b));
-  background: var(--accent, rgb(var(--primary)));
+  color: var(--tab-active-text, var(--accent-text, var(--app-bg, #11111b)));
+  background: var(--tab-active-bg, var(--accent, rgb(var(--primary))));
 }
 /* A tab someone named is bold; one named by its session is not — so the strip
    says which labels will stay put and which follow their pane. */
@@ -209,6 +209,8 @@
 }
 /* The pane header is the drag handle for its pane (`PaneDrag.tsx`). */
 [data-pane-header] {
+  padding: var(--pane-header-padding, 4px 12px);
+  background: var(--pane-header-bg, transparent);
   cursor: grab;
 }
 [data-pane-header] button,
@@ -259,7 +261,7 @@
   align-self: center;
   place-items: center;
   padding: 0 5px;
-  border-radius: var(--radius, 4px);
+  border-radius: var(--button-radius, var(--radius, 4px));
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: calc(12px * var(--font-scale, 1));
   color: var(--overlay1, var(--text-soft));
@@ -314,9 +316,11 @@
   flex: 1 1 0%;
   flex-direction: column;
   overflow: hidden;
+  border: var(--pane-border-width, 1px) solid var(--pane-border, var(--border));
+  border-radius: var(--pane-radius, var(--radius));
 }
 .split-leaf[data-focused="true"] > .split-frame {
-  border-color: var(--accent, rgb(var(--primary)));
+  border-color: var(--pane-active-border, var(--accent, rgb(var(--primary))));
 }
 
 /* Dividers are the drag handles: a few pixels of hit area centred on the seam,

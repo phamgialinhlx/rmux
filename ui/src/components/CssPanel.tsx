@@ -36,7 +36,7 @@ export function CssPanel() {
             rows={14}
             onChange={(e) => edit(e.target.value)}
             className="data inset w-full resize-y px-2 py-[6px] text-[11px] leading-relaxed outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)", background: "transparent", minHeight: 140 }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)", background: "var(--input-bg, transparent)", minHeight: 140 }}
           />
         )
       )}

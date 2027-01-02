@@ -28,7 +28,8 @@ import { api, type ConfigFile } from "./api";
 import { listen } from "./bridge";
 import { parseHex } from "./theme";
 import { TERMINAL_COLOURS } from "./theme-file";
-import { overrideTerminalColours } from "./theme-runtime";
+import { overrideTerminal } from "./theme-runtime";
+import { STARTER } from "./user-css-starter";
 
 const CACHE_KEY = "rmux.userCss";
 /** Set once the file has been read: from then on no file means no CSS. Before
@@ -39,15 +40,8 @@ const OLD_KEY = "rmux.userCss.old";
 const ELEMENT_ID = "rmux-user-css";
 
 const FILE = "rmux.css";
-/** The file always exists, so there is always something to open and edit. */
-const STARTER = `/* Your own styles, applied on top of rmux as soon as you save.
-   Every variable is listed in docs/customizing.md. */
-
-:root {
-  /* --text: #ffffff; */
-  /* --sidebar-row-height: 28px; */
-}
-`;
+/** The list rmux last wrote, so one nobody has edited can be brought up to date. */
+const LISTED_KEY = "rmux.userCss.listed";
 
 export type UserCssState = {
   /** `null` only until the file has answered, or in a browser with none kept. */
@@ -114,7 +108,8 @@ function paint(css: string): void {
   let element = document.getElementById(ELEMENT_ID) as HTMLStyleElement | null;
   if (!css.trim()) {
     element?.remove();
-    overrideTerminalColours({});
+    document.documentElement.removeAttribute("data-css-radius");
+    overrideTerminal({});
     return;
   }
   if (!element) {
@@ -129,13 +124,18 @@ function paint(css: string): void {
   if (element.sheet) {
     rootRules(element.sheet.cssRules, (style) => {
       for (const name of customProperties(style)) style.setProperty(name, style.getPropertyValue(name), "important");
+      // Terminals and the code editor read the font again only when told to.
+      const font = style.getPropertyValue("--font-mono").trim();
+      if (font) terminal["--font-mono"] = font;
       for (const { variable } of TERMINAL_COLOURS) {
         const value = style.getPropertyValue(variable).trim();
         if (value.startsWith("#") && parseHex(value)) terminal[variable] = value;
       }
     });
   }
-  overrideTerminalColours(terminal);
+  overrideTerminal(terminal);
+  // A square theme squares everything, until a corner is asked for.
+  document.documentElement.toggleAttribute("data-css-radius", [...rootVariables(css)].some((name) => name.endsWith("radius")));
 }
 
 /** The variables this CSS sets on the root, so Settings can say which of its own
@@ -172,10 +172,14 @@ async function refresh(): Promise<void> {
   try {
     const file = await api.configRead(FILE);
     const typed = get(MOVED_KEY) === "1" ? null : get(CACHE_KEY);
-    if (file.text === null) {
+    const untouched = file.text === get(LISTED_KEY) && file.text !== STARTER;
+    if (file.text === null || untouched) {
+      // CSS from an older rmux goes below the list, where it wins over it.
+      const text = file.text === null && typed?.trim() ? `${STARTER}\n${typed}` : STARTER;
       // Two windows may both find it missing; the second is refused, and reads
       // what the first one wrote.
-      ingest(await api.configWrite(FILE, typed?.trim() ? typed : STARTER, null).catch(() => api.configRead(FILE)));
+      ingest(await api.configWrite(FILE, text, file.text).catch(() => api.configRead(FILE)));
+      put(LISTED_KEY, STARTER);
       return;
     }
     if (typed?.trim() && typed !== file.text) put(OLD_KEY, typed);

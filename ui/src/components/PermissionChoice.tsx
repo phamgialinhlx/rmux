@@ -37,7 +37,7 @@ export function PermissionChoice({
     <div className="flex flex-col gap-[6px]">
       <span className="micro">PERMISSIONS</span>
 
-      <div className="flex" style={{ border: "1px solid var(--border-strong)" }}>
+      <div className="flex overflow-hidden" style={{ border: "var(--button-border-width, 1px) solid var(--button-border, var(--border-strong))", borderRadius: "var(--button-radius, 0)" }}>
         <Choice
           selected={!value}
           disabled={disabled}

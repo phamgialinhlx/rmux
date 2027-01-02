@@ -12,12 +12,13 @@
  */
 import { INSTRUMENTS, INSTRUMENT_NAMES, INSTRUMENTS_ENABLED_KEY, INSTRUMENTS_KNOWN_KEY, INSTRUMENTS_ORDER_KEY } from "./instruments.ts";
 import { DEFAULTS as SHORTCUTS, normalise } from "./shortcuts.ts";
-import { SIDEBAR_SIZES } from "./sizes.ts";
+import { SIZES } from "./sizes.ts";
 
 export type SettingType =
   | { kind: "switch" }
   | { kind: "number"; min: number; max: number; unit: string }
   | { kind: "choice"; options: readonly { value: unknown; label: string }[] }
+  | { kind: "text"; max: number }
   /** `#rrggbb`. */
   | { kind: "colour" }
   /** Any of these, in any order. */
@@ -25,7 +26,7 @@ export type SettingType =
   /** Edited by a panel of its own, or only in the file. */
   | { kind: "other"; expects: string; accepts: (value: unknown) => boolean };
 
-export type SettingPage = "general" | "sidebar" | "editor" | "notifications" | "shortcuts" | "theme" | "connections" | "updates" | "diagnostics";
+export type SettingPage = "general" | "layout" | "editor" | "notifications" | "shortcuts" | "theme" | "connections" | "updates" | "diagnostics";
 
 export type Setting = {
   key: string;
@@ -121,11 +122,20 @@ export const SETTINGS: readonly Setting[] = [
   { key: "handsFree.showInBottomBar", page: "general", group: "Hands-free", label: "Button in the bottom bar", hint: "When hidden, it still appears briefly each time it moves the cursor.", ...bar("handsFree") },
   { key: "savedLayouts.showInBottomBar", page: "general", group: "Saved layouts", label: "Button in the bottom bar", hint: "Hiding it keeps the layouts you saved.", ...bar("layouts") },
 
-  // ── Sidebar ──
-  ...SIDEBAR_SIZES.map(
+  // ── Layout ──
+  {
+    key: "titleBar.text", page: "layout", group: "Title bar", label: "Name", hint: "Shown at the top left of every window. Leave it empty to show nothing.",
+    type: { kind: "text", max: 60 },
+    fallback: "RMUX",
+    storage: "rmux.titleBar.text",
+    get: (raw) => raw?.slice(0, 60) ?? "RMUX",
+    set: (_raw, value) => (value === "RMUX" ? null : String(value)),
+  },
+  ...SIZES.map(
     (size): Setting => ({
       key: size.key,
-      page: "sidebar",
+      page: "layout",
+      group: size.group,
       label: size.label,
       hint: size.hint,
       ...field("rmux.sizes", size.name, { kind: "number", min: size.min, max: size.max, unit: "px" }, size.fallback),
@@ -220,6 +230,8 @@ export function accepts(type: SettingType, value: unknown): boolean {
       return typeof value === "boolean";
     case "number":
       return typeof value === "number" && value >= type.min && value <= type.max;
+    case "text":
+      return typeof value === "string" && value.length <= type.max;
     case "colour":
       return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
     case "choice":
@@ -238,6 +250,8 @@ export function expects(type: SettingType): string {
       return "true or false";
     case "number":
       return `a number from ${type.min} to ${type.max}`;
+    case "text":
+      return `text of up to ${type.max} characters, in quotes`;
     case "colour":
       return 'a colour like "#1e1e2e"';
     case "choice":

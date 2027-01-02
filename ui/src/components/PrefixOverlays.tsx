@@ -173,8 +173,8 @@ export function PrefixHelp() {
         </div>
         <input
           ref={input}
-          className="data w-full border px-2 py-1 text-[12px]"
-          style={{ borderColor: "var(--border)", background: "transparent", color: "var(--text)" }}
+          className="data w-full px-2 py-1 text-[12px]"
+          style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))", borderRadius: "var(--input-radius, 0)", background: "var(--input-bg, transparent)", color: "var(--text)" }}
           placeholder="filter — press /"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
@@ -288,8 +288,8 @@ export function PrefixDialogs() {
           autoFocus
           defaultValue={dialog.value}
           placeholder={dialog.what === "tab" ? "empty: named after its session" : ""}
-          className="data w-full border px-2 py-1 text-[12px]"
-          style={{ borderColor: "var(--border)", background: "transparent", color: "var(--text)" }}
+          className="data w-full px-2 py-1 text-[12px]"
+          style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))", borderRadius: "var(--input-radius, 0)", background: "var(--input-bg, transparent)", color: "var(--text)" }}
         />
         <div className="flex justify-end gap-2">
           <button type="button" className="chip" onClick={close}>

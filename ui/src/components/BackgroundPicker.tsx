@@ -87,7 +87,7 @@ export function BackgroundPicker({
           whole window; that one is what the panels are built from. */}
       <span className="micro">WINDOW BACKDROP</span>
 
-      <div className="flex" style={{ border: "1px solid var(--border-strong)" }}>
+      <div className="flex overflow-hidden" style={{ border: "var(--button-border-width, 1px) solid var(--button-border, var(--border-strong))", borderRadius: "var(--button-radius, 0)" }}>
         <Mode selected={mode === "desktop"} onClick={() => onChange({ background: "desktop" })}>
           DESKTOP
         </Mode>

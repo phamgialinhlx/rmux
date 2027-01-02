@@ -18,7 +18,8 @@ check("a setting only depends on a switch", SETTINGS.every((s) => !s.needs || SE
 check("names are unique", new Set(SETTINGS.map((s) => s.key)).size === SETTINGS.length);
 for (const s of SETTINGS) {
   check(`${s.key}: nothing stored is the default, which it accepts`, same(s.get(null), s.fallback) && accepts(s.type, s.fallback));
-  check(`${s.key}: rubbish in storage is the default`, same(s.get("{]"), s.fallback));
+  // Any text is a good one where text is what is asked for.
+  if (s.type.kind !== "text") check(`${s.key}: rubbish in storage is the default`, same(s.get("{]"), s.fallback));
   const others =
     s.type.kind === "switch" ? [true, false]
     : s.type.kind === "number" ? [s.type.min, s.type.max, s.fallback]

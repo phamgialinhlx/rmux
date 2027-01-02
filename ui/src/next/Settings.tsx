@@ -13,7 +13,7 @@ import { isTauri } from "../lib/api";
 import { invoke } from "../lib/bridge";
 import { setSetting, useSetting, useSettingsFile } from "../lib/settings-file";
 import { SETTINGS, type Setting, type SettingPage } from "../lib/settings-registry";
-import { SIDEBAR_SIZES } from "../lib/sizes";
+import { SIZES } from "../lib/sizes";
 import { fileOf } from "../lib/theme-file";
 import { useThemes } from "../lib/themes";
 import { rootVariables, useUserCss } from "../lib/user-css";
@@ -50,7 +50,7 @@ const GROUPS: { label: string; pages: Page[] }[] = [
     label: "Appearance",
     pages: [
       { id: "theme", label: "Theme", about: "Colours, fonts and background. Changes show in the main window at once.", words: "palette colours light dark wallpaper", css: true },
-      { id: "sidebar", label: "Sidebar", about: "Sizes and spacing. Changes show in the main window at once.", css: true },
+      { id: "layout", label: "Layout", about: "The title, sizes, borders and corners. Changes show in the main window at once.", words: "button radius sidebar tabs panes", css: true },
     ],
   },
   {
@@ -257,7 +257,7 @@ function Rows({ settings: all, showInFile, flat }: { settings: readonly Setting[
   return (
     <div className="st-rows">
       {settings.map((s, i) => {
-        const variable = SIDEBAR_SIZES.find((size) => size.key === s.key)?.name;
+        const variable = SIZES.find((size) => size.key === s.key)?.name;
         return (
           <Needed key={s.key} by={s}>
             {!flat && s.group && s.group !== settings[i - 1]?.group && <h2 className="st-section">{s.group}</h2>}
@@ -365,6 +365,8 @@ function Control({ id, setting, value, onChange, onFile }: { id: string; setting
           ))}
         </select>
       );
+    case "text":
+      return <input type="text" id={id} aria-describedby={hint} className="st-textbox" maxLength={type.max} value={value as string} onChange={(e) => onChange(e.target.value)} />;
     case "colour":
       return <Swatch id={id} describedBy={hint} value={value as string} onChange={onChange} />;
     case "set":

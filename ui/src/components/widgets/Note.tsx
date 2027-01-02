@@ -395,7 +395,7 @@ export function Note({ sessionId }: { sessionId: string }) {
           scrollOf.set(sessionId, e.currentTarget.scrollTop);
         }}
         className="inset overflow-y-auto px-2 py-[6px]"
-        style={{ border: "1px solid var(--border)", height, minHeight: MIN_HEIGHT }}
+        style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))", height, minHeight: MIN_HEIGHT }}
       >
         {editing ? (
           <textarea

@@ -49,7 +49,8 @@ export function SavedViews() {
   };
 
   const chipStyle = {
-    border: "1px solid var(--border)",
+    border: "var(--button-border-width, 1px) solid var(--button-border, var(--border))",
+    borderRadius: "var(--button-radius, 0)",
     color: "var(--text-soft)",
   };
 
@@ -129,8 +130,8 @@ export function SavedViews() {
               placeholder="name this view…"
               className="data min-w-0 flex-1 px-[6px] py-[3px] text-[11px]"
               style={{
-                border: "1px solid var(--border)",
-                background: "transparent",
+                borderRadius: "var(--input-radius, 0)", border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))",
+                background: "var(--input-bg, transparent)",
                 color: "var(--text)",
               }}
             />
@@ -141,7 +142,8 @@ export function SavedViews() {
               disabled={!name.trim()}
               title="Save this tab's layout under this name"
               style={{
-                border: "1px solid var(--border)",
+                border: "var(--button-border-width, 1px) solid var(--button-border, var(--border))",
+                borderRadius: "var(--button-radius, 0)",
                 color: name.trim() ? "var(--text)" : "var(--text-faint)",
               }}
             >

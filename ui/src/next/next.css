@@ -71,7 +71,7 @@
   }
   .nx-row:hover,
   .nx-row[data-open="true"] {
-    background: color-mix(in srgb, var(--text) 6%, transparent);
+    background: var(--sidebar-hover-bg, color-mix(in srgb, var(--text) 6%, transparent));
   }
   .nx-name {
     min-width: 0;
@@ -138,7 +138,7 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    border-radius: var(--radius, 4px);
+    border-radius: var(--button-radius, var(--radius, 4px));
     color: var(--text-soft);
   }
   .nx-act:hover {
@@ -149,7 +149,7 @@
   /* ── machine ── */
   .nx-machine {
     padding-left: 4px;
-    background: color-mix(in srgb, var(--text) 5%, transparent);
+    background: var(--sidebar-server-bg, color-mix(in srgb, var(--text) 5%, transparent));
     color: var(--text-soft);
     font-size: 0.9em;
   }
@@ -215,7 +215,7 @@
     color: var(--text);
   }
   .nx-session[data-active="true"] {
-    background: color-mix(in srgb, var(--accent, var(--text)) 20%, transparent);
+    background: var(--sidebar-active-bg, color-mix(in srgb, var(--accent, var(--text)) 20%, transparent));
     box-shadow: inset 2px 0 0 var(--accent, var(--text));
     color: var(--text);
   }
@@ -278,6 +278,12 @@
     }
   }
 }
+/* The tab bar is 30px tall and panes are placed 22px down, so their top edge — and
+   with it a border or corner set by the operator — was behind the bar. */
+:root[data-ui="next"] .pane-area {
+  --tile-bar-h: var(--tabbar-height, 30px);
+}
+
 @keyframes nx-flash {
   0%,
   35% {
@@ -514,6 +520,17 @@
   .st-switch[aria-checked="true"]::after {
     background: var(--on-accent);
     transform: translateX(14px);
+  }
+  .st-textbox {
+    width: 180px;
+    flex-shrink: 0;
+    padding: 4px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--well);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.92em;
   }
   .st-number {
     display: flex;

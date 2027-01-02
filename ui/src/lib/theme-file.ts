@@ -48,7 +48,9 @@ export const COLOURS: readonly { title: string; note: string; colours: readonly 
       own("boldText", "--terminal-bold", "Bold text"),
       own("selection", "--terminal-selection", "Selection"),
       own("cursor", "--terminal-cursor", "Cursor"),
-      ...ANSI_KEYS.map((key) => own(key, `--terminal-${kebab(key)}`, sentence(key))),
+      // Not the two whites: terminals draw those as Text and Bold text, so a line
+      // for either would do nothing (`terminalTheme`).
+      ...ANSI_KEYS.filter((key) => key !== "white" && key !== "brightWhite").map((key) => own(key, `--terminal-${kebab(key)}`, sentence(key))),
     ],
   },
   {

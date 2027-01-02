@@ -154,7 +154,7 @@ export function ClaudeAccountPanel() {
             spellCheck={false}
             placeholder="paste the code here"
             className="data inset px-2 py-[5px] text-[11px] outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
             onChange={(e) => setCode(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && code.trim() && void submitCode()}
           />
@@ -188,7 +188,7 @@ export function ClaudeAccountPanel() {
             placeholder="sk-ant-api… / oat… / admin…"
             aria-label="Claude credential"
             className="data inset px-2 py-[5px] text-[11px] outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
             onChange={(e) => setToken(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && token.trim() && void savePasted()}
           />

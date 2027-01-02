@@ -6,7 +6,7 @@ Your preferences live in files in `~/.rmux`. The files always exist, and the Set
 |---|---|---|
 | `settings.json` | Every preference, with a comment explaining each, and which theme is on | Everywhere |
 | `themes/*.css` | One file per theme, with every colour in it | **Edit CSS**, at the top of Theme |
-| `rmux.css` | Your own styles, which win over every theme | **Edit CSS**, at the top of Theme and Sidebar |
+| `rmux.css` | Your own styles, which win over every theme | **Edit CSS**, at the top of Theme and Layout |
 
 Saving a file applies it at once. rmux keeps the last 30 versions of each; **Undo to…** above a file in Settings brings one back. They are in `~/.rmux/history`. In rmux-web there are no files, and settings are kept in the browser.
 
@@ -32,43 +32,40 @@ Themes saved by an older rmux are brought over from `theme.toml` the first time 
 
 ## rmux.css
 
+The file lists every variable with its default, commented out. Remove the comment marks around a line to change it. A line that is on wins over the theme and the sliders in Settings; to go back, comment it out again or delete it. To get the full list again, delete the file.
+
 If a rule breaks the main window, open Settings (it never uses your CSS), choose **Edit CSS** and delete the rule.
 
 ### Example
 
 ```css
 :root {
-  --text: #ffffff;
+  --button-radius: 12px;
+  --button-border: #89b4fa;
+  --titlebar-text: #89b4fa;
   --sidebar-row-height: 28px;
 }
 ```
 
-### Sizes
+### What can be set
 
-These apply to the new UI. They are also settings, such as `sidebar.rowHeight`.
-
-| Variable | Default | What it changes |
-|---|---|---|
-| `--sidebar-row-height` | 24px | Height of each server, project and session |
-| `--sidebar-text-size` | 12px | Names in the sidebar; smaller text follows |
-| `--sidebar-indent` | 20px | How far sessions sit in from their project |
-| `--sidebar-server-gap` | 0px | Empty space above each server after the first |
-
-The row height and text size are also scaled by **Text size** on the Theme page.
-
-### Colours and fonts
-
-Set by the theme. Setting one here overrides every theme.
-
-| Variable | What it colours |
+| Part | Variables start with |
 |---|---|
-| `--text`, `--text-soft`, `--text-faint` | Main, secondary and faint text |
-| `--accent` | Selection and highlights |
-| `--app-bg`, `--panel-bg`, `--sidebar-bg` | Window, panels and sidebar |
-| `--border`, `--border-strong`, `--hover` | Lines and hover |
-| `--st-working`, `--st-blocked`, `--st-done`, `--st-idle` | Session states |
-| `--radius` | Corner roundness |
-| `--font-display`, `--font-mono` | Interface and monospace fonts |
+| Title bar | `--titlebar-…` |
+| Sidebar (new UI) | `--sidebar-…` |
+| Buttons | `--button-…`, `--small-button-…`, `--main-button-…` |
+| Text boxes | `--input-…` |
+| Tabs | `--tab-…`, `--tabbar-…` |
+| Terminals, agents and files | `--pane-…` |
+| Instrument cards | `--card-…` |
+| Bottom bar | `--bottombar-…` |
+| Menus and dialogs | `--menu-…`, `--dialog-…` |
+| Colours, fonts and corners everywhere | `--text`, `--accent`, `--border`, `--font-mono`, `--radius` and others |
+| Inside terminals and the code editor | `--terminal-…` |
+
+The sizes among them are also sliders on the **Layout** page in Settings, and the title bar's text is there too (`titleBar.text` in `settings.json`).
+
+For anything not listed, write an ordinary CSS rule at the end of the file.
 
 ### Limits
 

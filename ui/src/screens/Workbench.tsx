@@ -350,8 +350,8 @@ export function Workbench({ Sidebar = WorkspaceRail, ui = "current" }: Workbench
         )}
 
         <footer
-          className="chrome-black relative flex shrink-0 items-center gap-4 border-t px-3 py-1"
-          style={{ borderColor: "var(--border)" }}
+          className="bottom-bar chrome-black relative flex shrink-0 items-center gap-4 border-t"
+          style={{ borderColor: "var(--bottombar-border, var(--border))", padding: "var(--bottombar-padding, 4px 12px)" }}
         >
           {/* PREFIX / NAVIGATE / RESIZE take over this row while active. */}
           <ModeBar />

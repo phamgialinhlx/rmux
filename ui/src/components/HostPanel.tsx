@@ -161,7 +161,7 @@ function Processes({ target }: { target: TargetRef }) {
           spellCheck={false}
           placeholder="filter by name or pid"
           className="data inset px-2 py-[3px] text-[11px] outline-none"
-          style={{ border: "1px solid var(--border)", color: "var(--text)", background: "transparent", width: 200 }}
+          style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))", color: "var(--text)", background: "var(--input-bg, transparent)", width: 200 }}
           onChange={(e) => setFilter(e.target.value)}
         />
         <div className="seg ml-auto">
@@ -445,7 +445,7 @@ function Ports({ target }: { target: TargetRef }) {
             inputMode="numeric"
             placeholder="port"
             className="data inset px-2 py-[3px] text-[11px] outline-none"
-            style={{ border: "1px solid var(--border)", color: "var(--text)", background: "transparent", width: 90 }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border))", color: "var(--text)", background: "var(--input-bg, transparent)", width: 90 }}
             onChange={(e) => setManual(e.target.value.replace(/\D/g, ""))}
             onKeyDown={(e) => {
               if (e.key === "Enter" && canAdd) {

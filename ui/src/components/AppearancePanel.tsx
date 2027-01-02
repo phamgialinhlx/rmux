@@ -762,13 +762,13 @@ export function AppearancePanel() {
         <div className="flex flex-col gap-2">
           <span className="micro">ANSI · NORMAL</span>
           <div className="flex flex-wrap gap-2">
-            {ANSI_KEYS.slice(0, 8).map((k, i) => (
+            {ANSI_KEYS.slice(0, 7).map((k, i) => (
               <Well key={k} label={ANSI_LABELS[i] ?? k} value={preview[k]} onChange={(v) => edit(k, v)} />
             ))}
           </div>
           <span className="micro">ANSI · BRIGHT</span>
           <div className="flex flex-wrap gap-2">
-            {ANSI_KEYS.slice(8).map((k, i) => (
+            {ANSI_KEYS.slice(8, 15).map((k, i) => (
               <Well key={k} label={ANSI_LABELS[i] ?? k} value={preview[k]} onChange={(v) => edit(k, v)} />
             ))}
           </div>
@@ -1244,8 +1244,9 @@ function TerminalRendering() {
  * Lifted from the former PalettePanel so one Apply bar governs colour too
  * (ADR-002). Purely presentational — all state lives in AppearancePanel. */
 
-/** Short labels for the ANSI grid, in `ANSI_KEYS` order. */
-const ANSI_LABELS = ["BLK", "RED", "GRN", "YEL", "BLU", "MAG", "CYN", "WHT"];
+/** Short labels for the ANSI grid, in `ANSI_KEYS` order. No white: terminals draw
+ *  it, and its bright one, as TEXT and BOLD TEXT. */
+const ANSI_LABELS = ["BLK", "RED", "GRN", "YEL", "BLU", "MAG", "CYN"];
 
 const SPECIAL_LABELS: Record<(typeof SPECIAL_KEYS)[number], string> = {
   background: "BACKGROUND",

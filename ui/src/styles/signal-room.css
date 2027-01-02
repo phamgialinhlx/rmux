@@ -149,10 +149,12 @@
  * (xterm, Monaco, form controls) unless it is stamped out globally. Every other
  * theme takes `var(--radius)` on the surfaces below and leaves third-party
  * widgets their own small radii, which is what herdr's softer chrome looks like.
+ * It steps aside once the operator sets a corner of their own (`lib/sizes.ts`,
+ * `lib/user-css.ts`): the surfaces below still read a `--radius` of 0.
  */
-:root[data-square="on"] *,
-:root[data-square="on"] *::before,
-:root[data-square="on"] *::after {
+:root[data-square="on"]:not([data-own-radius], [data-css-radius]) *,
+:root[data-square="on"]:not([data-own-radius], [data-css-radius]) *::before,
+:root[data-square="on"]:not([data-own-radius], [data-css-radius]) *::after {
   border-radius: 0 !important;
 }
 
@@ -255,8 +257,8 @@ textarea,
 /* Square, thin, and always space-reserving. macOS overlay scrollbars float over
  * content, which makes a terminal's last column unreadable. */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: var(--scrollbar-width, 7px);
+  height: var(--scrollbar-width, 7px);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -493,8 +495,27 @@ textarea,
   background: color-mix(in srgb, var(--app-panel) var(--glass-overlay, 14%), transparent);
 }
 
+/* The two bars share a material and have a colour each. Unset, `--bar-bg` is
+   nothing at all and the material below is used. */
+.title-bar {
+  --bar-bg: var(--titlebar-bg);
+}
+.bottom-bar {
+  --bar-bg: var(--bottombar-bg);
+}
+.title-bar .micro {
+  font-family: var(--titlebar-font, var(--font-mono));
+  font-size: calc(var(--titlebar-text-size, 9px) * var(--font-scale, 1));
+  font-weight: var(--titlebar-text-weight, 400);
+  letter-spacing: var(--titlebar-text-spacing, 0.18em);
+  color: var(--titlebar-text, var(--text-faint));
+}
+/* The app's name is shown as it was typed. */
+.title-bar .app-name {
+  text-transform: none;
+}
 .chrome-black {
-  background: color-mix(in srgb, var(--ansi-black) var(--panel-tint, 38%), transparent);
+  background: var(--bar-bg, color-mix(in srgb, var(--ansi-black) var(--panel-tint, 38%), transparent));
 }
 
 /*
@@ -506,27 +527,26 @@ textarea,
  * attribute and are unchanged. Native glass is off under a picture by physics.
  */
 :root[data-backdrop="image"] .chrome-black {
-  background: color-mix(in srgb, var(--ansi-black) var(--chrome-tint), transparent);
+  background: var(--bar-bg, color-mix(in srgb, var(--ansi-black) var(--chrome-tint), transparent));
 }
 :root[data-backdrop="image"] .chrome-panel {
   background: color-mix(in srgb, var(--app-panel) var(--chrome-tint), transparent);
 }
 :root[data-backdrop="image"] .tab-bar {
-  background: color-mix(in srgb, var(--panel-bg, var(--app-panel)) var(--chrome-tint), transparent);
+  background: var(--tabbar-bg, color-mix(in srgb, var(--panel-bg, var(--app-panel)) var(--chrome-tint), transparent));
 }
 :root[data-backdrop="image"] [data-pane-header] {
-  background: color-mix(in srgb, var(--app-panel) var(--chrome-tint), transparent);
+  background: var(--pane-header-bg, color-mix(in srgb, var(--app-panel) var(--chrome-tint), transparent));
 }
 
 :root[data-native-glass="on"] .chrome-black {
-  background: color-mix(in srgb, var(--ansi-black) var(--glass-overlay, 14%), transparent);
+  background: var(--bar-bg, color-mix(in srgb, var(--ansi-black) var(--glass-overlay, 14%), transparent));
 }
 
 :root[data-native-glass="on"] .inset {
-  background: color-mix(
-    in srgb,
-    var(--app-elev) calc(var(--glass-overlay, 14%) * 1.6),
-    transparent
+  background: var(
+    --inset-own-bg,
+    color-mix(in srgb, var(--app-elev) calc(var(--glass-overlay, 14%) * 1.6), transparent)
   );
 }
 
@@ -589,23 +609,31 @@ textarea,
  * surface happens to be over the desktop or over another panel.
  */
 .window {
-  background: color-mix(in srgb, var(--app-panel) var(--glass-pct), transparent);
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 1.5);
+  background: var(--dialog-bg, color-mix(in srgb, var(--app-panel) var(--glass-pct), transparent));
+  border: 1px solid var(--dialog-border, var(--border));
+  border-radius: var(--dialog-radius, calc(var(--radius) * 1.5));
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
 }
 
 .menu {
-  background: color-mix(in srgb, var(--app-panel) 92%, transparent);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  background: var(--menu-bg, color-mix(in srgb, var(--app-panel) 92%, transparent));
+  border: 1px solid var(--menu-border, var(--border-strong));
+  border-radius: var(--menu-radius, var(--radius));
   box-shadow: 0 24px 70px -30px rgb(0 0 0 / 0.8);
 }
 
 .inset {
-  background: color-mix(in srgb, var(--app-elev) 62%, transparent);
-  border-radius: var(--radius);
+  --inset-own-bg: var(--card-bg);
+  background: var(--inset-own-bg, color-mix(in srgb, var(--app-elev) 62%, transparent));
+  border-radius: var(--card-radius, var(--radius));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* Worn by text boxes too, which answer to the text box settings. */
+input.inset,
+textarea.inset {
+  --inset-own-bg: var(--input-bg);
+  border-radius: var(--input-radius, var(--radius));
 }
 
 /* `hudClear`: dissolve the shell so only the instruments float over the desktop. */
@@ -619,22 +647,22 @@ textarea,
 
 .btn {
   font-family: var(--font-display);
-  font-size: calc(11px * var(--font-scale, 1));
+  font-size: calc(var(--button-text-size, 11px) * var(--font-scale, 1));
   font-weight: 700;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  padding: 8px 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text);
+  letter-spacing: var(--button-text-spacing, 0.2em);
+  text-transform: var(--button-case, uppercase);
+  padding: var(--button-padding, 8px 16px);
+  border: var(--button-border-width, 1px) solid var(--button-border, var(--border-strong));
+  border-radius: var(--button-radius, var(--radius));
+  background: var(--button-bg, transparent);
+  color: var(--button-text, var(--text));
   cursor: pointer;
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--text-faint);
+  background: var(--button-hover-bg, var(--hover));
+  border-color: var(--button-hover-border, var(--text-faint));
 }
 
 .btn:disabled {
@@ -664,9 +692,9 @@ textarea,
  */
 .chip {
   font-family: var(--font-mono);
-  font-size: calc(9px * var(--font-scale, 1));
+  font-size: calc(var(--small-button-text-size, 9px) * var(--font-scale, 1));
   letter-spacing: 0.18em;
-  text-transform: uppercase;
+  text-transform: var(--button-case, uppercase);
   display: inline-flex;
   align-items: center;
   /* Centred, because a few of these carry a fixed width (a port toggle sized so
@@ -674,11 +702,11 @@ textarea,
      fixed-width box reads as a truncated field rather than a button. */
   justify-content: center;
   gap: 4px;
-  padding: 2px 6px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--text-soft);
+  padding: var(--small-button-padding, 2px 6px);
+  border: var(--button-border-width, 1px) solid var(--button-border, var(--border-strong));
+  border-radius: var(--button-radius, var(--radius));
+  background: var(--button-bg, transparent);
+  color: var(--button-text, var(--text-soft));
   cursor: pointer;
   transition:
     background var(--dur) var(--ease),
@@ -687,15 +715,15 @@ textarea,
 }
 
 .chip:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--text-faint);
+  background: var(--button-hover-bg, var(--hover));
+  border-color: var(--button-hover-border, var(--text-faint));
   color: var(--text);
 }
 
 /* Engaged reads as pressed *in*, not merely brighter — see the note above. */
 .chip[aria-pressed="true"] {
-  background: var(--hover);
-  border-color: var(--text-faint);
+  background: var(--button-hover-bg, var(--hover));
+  border-color: var(--button-hover-border, var(--text-faint));
   color: var(--text);
 }
 
@@ -768,19 +796,19 @@ textarea,
 .seg {
   display: inline-flex;
   align-items: stretch;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border: var(--button-border-width, 1px) solid var(--button-border, var(--border-strong));
+  border-radius: var(--button-radius, var(--radius));
   overflow: hidden;
 }
 
 .seg > button {
   font-family: var(--font-mono);
-  font-size: calc(9px * var(--font-scale, 1));
+  font-size: calc(var(--small-button-text-size, 9px) * var(--font-scale, 1));
   letter-spacing: 0.18em;
-  text-transform: uppercase;
+  text-transform: var(--button-case, uppercase);
   padding: 2px 8px;
-  background: transparent;
-  color: var(--text-soft);
+  background: var(--button-bg, transparent);
+  color: var(--button-text, var(--text-soft));
   cursor: pointer;
   transition:
     background var(--dur) var(--ease),
@@ -832,9 +860,9 @@ textarea,
  * operator is about to do the thing red is reserved for.
  */
 .btn-primary {
-  background: var(--text);
-  color: var(--app-bg);
-  border-color: var(--text);
+  background: var(--main-button-bg, var(--text));
+  color: var(--main-button-text, var(--app-bg));
+  border-color: var(--main-button-bg, var(--text));
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -858,11 +886,11 @@ textarea,
 .field {
   font-family: var(--font-mono);
   font-size: calc(13px * var(--font-scale, 1));
-  padding: 9px 12px;
+  padding: var(--input-padding, 9px 12px);
   width: 100%;
-  background: var(--well);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--input-bg, var(--well));
+  border: var(--input-border-width, 1px) solid var(--input-border, var(--border));
+  border-radius: var(--input-radius, var(--radius));
   color: var(--text);
   outline: none;
   transition: border-color var(--dur) var(--ease);

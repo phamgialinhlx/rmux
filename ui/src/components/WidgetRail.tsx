@@ -98,7 +98,7 @@ function Widget({
   note?: React.ReactNode;
 }) {
   return (
-    <section className="inset" style={{ border: "1px solid var(--border)" }}>
+    <section className="inset" style={{ border: "var(--card-border-width, 1px) solid var(--card-border, var(--border))" }}>
       <header
         className="flex items-center justify-between border-b px-2 py-[5px]"
         style={{

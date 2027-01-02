@@ -21,7 +21,7 @@ const CACHE_KEY = "rmux.theme.cache";
 export const THEME_EVENT = "rmux-theme";
 
 let current: Theme = DEFAULT_THEME;
-/** Terminal colours set in rmux.css, which wins over every theme. */
+/** What rmux.css sets for terminals, colours and font. It wins over every theme. */
 let overrides: Record<string, string> = {};
 
 /** The palette in effect right now — what xterm/Monaco read at construction. */
@@ -30,7 +30,7 @@ export function activeTheme(): Theme {
 }
 
 /** Terminals cannot read CSS, so `user-css.ts` hands these over. */
-export function overrideTerminalColours(next: Record<string, string>): void {
+export function overrideTerminal(next: Record<string, string>): void {
   if (JSON.stringify(next) === JSON.stringify(overrides)) return;
   overrides = next;
   if (typeof window !== "undefined") window.dispatchEvent(new Event(THEME_EVENT));

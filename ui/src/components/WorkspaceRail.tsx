@@ -330,7 +330,7 @@ function SessionItem({
       defaultValue={session.name}
       aria-label="Session name"
       className="data inset min-w-0 flex-1 px-1 py-[1px] text-[12px] outline-none"
-      style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+      style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
       onFocus={(e) => e.currentTarget.select()}
       onBlur={(e) => {
         rename(session.id, e.currentTarget.value);
@@ -653,7 +653,7 @@ function TabBlock({
             defaultValue={label}
             aria-label="Tab name"
             className="data inset min-w-0 flex-1 px-1 text-[11px] outline-none"
-            style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+            style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
             onClick={(e) => e.stopPropagation()}
             onFocus={(e) => e.currentTarget.select()}
             onBlur={(e) => {
@@ -855,7 +855,7 @@ function SpaceRow({
               spellCheck={false}
               aria-label="Project name"
               className="data inset min-w-0 flex-1 px-1 text-[12px] outline-none"
-              style={{ border: "1px solid var(--border-strong)", color: "var(--text)" }}
+              style={{ border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))", color: "var(--text)" }}
               onClick={(e) => e.stopPropagation()}
               onBlur={(e) => {
                 const next = e.currentTarget.value.trim();

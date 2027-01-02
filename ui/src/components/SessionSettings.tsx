@@ -241,9 +241,9 @@ export function SessionSettings({ sessionId }: { sessionId: string }) {
   };
 
   const field = {
-    border: "1px solid var(--border-strong)",
+    border: "var(--input-border-width, 1px) solid var(--input-border, var(--border-strong))",
     color: "var(--text)",
-    background: "transparent",
+    background: "var(--input-bg, transparent)",
   } as const;
 
   return (
